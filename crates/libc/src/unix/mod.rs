@@ -736,6 +736,7 @@ extern "C" {
     pub fn getchar() -> c_int;
     pub fn putchar(c: c_int) -> c_int;
     pub fn fgetc(stream: *mut FILE) -> c_int;
+    #[cfg(not(target_os = "sylixos"))]
     pub fn fgets(buf: *mut c_char, n: c_int, stream: *mut FILE) -> *mut c_char;
     pub fn fputc(c: c_int, stream: *mut FILE) -> c_int;
     #[cfg_attr(
@@ -1309,6 +1310,7 @@ extern "C" {
         all(target_os = "macos", target_arch = "x86"),
         link_name = "kill$UNIX2003"
     )]
+    #[cfg(not(target_os = "sylixos"))]
     pub fn kill(pid: pid_t, sig: c_int) -> c_int;
     #[cfg_attr(
         all(target_os = "macos", target_arch = "x86"),
@@ -2267,6 +2269,7 @@ cfg_if! {
         target_vendor = "apple",
         target_os = "openbsd",
         target_os = "l4re",
+        target_os = "sylixos",
     )))] {
         extern "C" {
             pub fn sigqueue(pid: pid_t, sig: c_int, value: crate::sigval) -> c_int;

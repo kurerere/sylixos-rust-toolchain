@@ -35,7 +35,7 @@ pub type pthread_once_t = c_int;
 pub type pthread_condattr_t = c_ulong;
 pub type pthread_rwlockattr_t = c_int;
 pub type pthread_key_t = c_long;
-pub type nl_item = c_int;
+pub type nl_item = c_long;
 pub type pollevent_t = c_short;
 
 s! {
@@ -1257,6 +1257,30 @@ f! {
     pub const unsafe fn CMSG_LEN(length: c_uint) -> c_uint {
         (cmsg_align(size_of::<cmsghdr>()) + length as usize) as c_uint
     }
+
+    pub unsafe fn kill(pid: crate::pid_t, sig: c_int) -> c_int {
+        __sylixos_kill(pid as c_long as c_ulong, sig)
+    }
+
+    pub unsafe fn sigqueue(pid: crate::pid_t, sig: c_int, value: crate::sigval) -> c_int {
+        __sylixos_sigqueue(pid as c_long as c_ulong, sig, value)
+    }
+
+    pub unsafe fn fgets(buf: *mut c_char, n: c_int, stream: *mut crate::FILE) -> *mut c_char {
+        if n <= 0 {
+            return ptr::null_mut();
+        }
+        __sylixos_fgets(buf, n as size_t, stream)
+    }
+}
+
+extern "C" {
+    #[link_name = "kill"]
+    fn __sylixos_kill(ulId: c_ulong, iSigNo: c_int) -> c_int;
+    #[link_name = "sigqueue"]
+    fn __sylixos_sigqueue(ulId: c_ulong, iSigNo: c_int, sigvalue: crate::sigval) -> c_int;
+    #[link_name = "fgets"]
+    fn __sylixos_fgets(buf: *mut c_char, n: size_t, stream: *mut crate::FILE) -> *mut c_char;
 }
 
 extern "C" {
@@ -1502,6 +1526,11 @@ extern "C" {
         oldset: *mut sigset_t,
     ) -> c_int;
     pub fn pthread_kill(thread: pthread_t, sig: c_int) -> c_int;
+    pub fn pthread_atfork(
+        prepare: Option<unsafe extern "C" fn()>,
+        parent: Option<unsafe extern "C" fn()>,
+        child: Option<unsafe extern "C" fn()>,
+    ) -> c_int;
 
     pub fn sched_get_priority_max(policy: c_int) -> c_int;
     pub fn sched_get_priority_min(policy: c_int) -> c_int;

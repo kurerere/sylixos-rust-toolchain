@@ -134,6 +134,7 @@ struct Fds {
     /// The map of each file descriptor to data associated with it. This does not include the file
     /// descriptors created by the internal notify waker.
     fd_data: HashMap<RawFd, FdData>,
+    next_poll_idx: usize,
 }
 
 /// Transparent wrapper around `libc::pollfd`, used to support `Debug` derives without adding the
@@ -180,6 +181,7 @@ impl SelectorState {
                     Vec::new()
                 },
                 fd_data: HashMap::new(),
+                next_poll_idx: 0,
             }),
             pending_removal: Mutex::new(Vec::new()),
             pending_wake_token: Mutex::new(None),
@@ -193,6 +195,11 @@ impl SelectorState {
 
     pub fn select(&self, events: &mut Events, mut timeout: Option<Duration>) -> io::Result<()> {
         events.clear();
+
+        let max_events = events.capacity();
+        if max_events == 0 {
+            return Ok(());
+        }
 
         let mut fds = self.fds.lock().unwrap();
 
@@ -227,19 +234,20 @@ impl SelectorState {
 
             let waker_events;
             let notified;
-            let mut num_fd_events;
+            let num_ready_fds;
             if self.notify_waker.fd().is_some() {
                 waker_events = fds.poll_fds[0].0.revents;
                 notified = waker_events != 0;
-                num_fd_events = if notified { num_events - 1 } else { num_events }
+                num_ready_fds = if notified { num_events - 1 } else { num_events };
             } else {
                 waker_events = 0;
                 notified = self.notify_waker.woken();
-                num_fd_events = num_events;
-            };
+                num_ready_fds = num_events;
+            }
 
             let pending_wake_token = self.pending_wake_token.lock().unwrap().take();
 
+            let mut num_fd_events = num_ready_fds;
             if notified {
                 self.notify_waker.ack_and_reset();
                 if pending_wake_token.is_some() {
@@ -247,19 +255,13 @@ impl SelectorState {
                 }
             }
 
-            // We now check whether this poll was performed with descriptors which were pending
-            // for removal and filter out any matching.
             let mut pending_removal_guard = self.pending_removal.lock().unwrap();
             let mut pending_removal = std::mem::replace(pending_removal_guard.as_mut(), Vec::new());
             drop(pending_removal_guard);
 
-            // Store the events if there were any.
-            if num_fd_events > 0 {
+            if num_fd_events > 0 || pending_wake_token.is_some() {
                 let fds = &mut *fds;
 
-                events.reserve(num_fd_events);
-
-                // Add synthetic events we picked up from calls to wake()
                 if let Some(pending_wake_token) = pending_wake_token {
                     events.push(Event {
                         token: pending_wake_token,
@@ -267,16 +269,35 @@ impl SelectorState {
                     });
                 }
 
-                for fd_data in fds.fd_data.values_mut() {
-                    let PollFd(poll_fd) = &mut fds.poll_fds[fd_data.poll_fds_index];
+                let first_fd_idx = usize::from(self.notify_waker.fd().is_some());
+                let user_fd_count = fds.poll_fds.len().saturating_sub(first_fd_idx);
+                if user_fd_count > 0 && num_ready_fds > 0 && events.len() < max_events {
+                    let start = fds.next_poll_idx % user_fd_count;
+                    let mut seen_ready = 0;
+                    let mut next_cursor = start;
 
-                    if pending_removal.contains(&poll_fd.fd) {
-                        // Fd was removed while poll was running
-                        continue;
-                    }
+                    for step in 0..user_fd_count {
+                        let rel = (start + step) % user_fd_count;
+                        let poll_fd = &mut fds.poll_fds[first_fd_idx + rel].0;
+                        if poll_fd.revents == 0 {
+                            continue;
+                        }
+                        seen_ready += 1;
 
-                    if poll_fd.revents != 0 {
-                        // Store event
+                        if pending_removal.contains(&poll_fd.fd) {
+                            if seen_ready == num_ready_fds {
+                                break;
+                            }
+                            continue;
+                        }
+
+                        let Some(fd_data) = fds.fd_data.get(&poll_fd.fd) else {
+                            if seen_ready == num_ready_fds {
+                                break;
+                            }
+                            continue;
+                        };
+
                         events.push(Event {
                             token: fd_data.token,
                             events: poll_fd.revents,
@@ -287,21 +308,18 @@ impl SelectorState {
                             closed_raw_fds.push(poll_fd.fd);
                         }
 
-                        // Remove the interest which just got triggered the IoSourceState's do_io
-                        // wrapper used with this selector will add back the interest using
-                        // reregister.
                         poll_fd.events &= !poll_fd.revents;
+                        next_cursor = (rel + 1) % user_fd_count;
 
-                        // Minor optimization to potentially avoid looping n times where n is the
-                        // number of input fds (i.e. we might loop between m and n times where m is
-                        // the number of fds with revents != 0).
-                        if events.len() == num_fd_events {
+                        if events.len() == max_events || seen_ready == num_ready_fds {
                             break;
                         }
                     }
+
+                    fds.next_poll_idx = next_cursor;
                 }
 
-                break; // No more polling.
+                break;
             }
 
             // If we didn't break above it means we got woken up internally (for example for adding an fd), so we poll again.

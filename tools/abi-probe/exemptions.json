@@ -1,0 +1,211 @@
+{
+  "types": {
+    "locale_t": {
+      "category": "unix_common_no_c_decl",
+      "reason": "Inherited from unix/mod.rs as opaque *mut c_void; SylixOS locale.h does not define locale_t"
+    },
+    "pollevent_t": {
+      "category": "rust_only_helper_alias",
+      "reason": "Rust-side alias for c_short in unix/sylixos/mod.rs; SylixOS poll.h uses short directly in struct pollfd"
+    }
+  },
+  "opaque_structs": {
+    "DIR": {
+      "category": "opaque_extern_type",
+      "reason": "Opaque C handle passed only by pointer; sizeof and fields are not part of public FFI ABI"
+    },
+    "FILE": {
+      "category": "opaque_extern_type",
+      "reason": "Opaque C stdio stream handle passed only by pointer; sizeof and fields are not part of public FFI ABI"
+    },
+    "fpos_t": {
+      "category": "opaque_extern_type",
+      "reason": "Opaque type in unix/mod.rs with no public fields; passed by pointer"
+    }
+  },
+  "fields": {
+    "sem_t.SEM_ulSemaphore": {
+      "category": "lts365_opaque_sync_internal_field",
+      "bases": ["lts365"],
+      "reason": "SylixOS 3.6.5 LTS px_semaphore.h uses opaque SEM_pvPxSem/SEM_presraw/SEM_ulPad[5] (56B/align 8 identical to ECS); sizeof and alignof of sem_t are verified on all bases and all fields are verified on ECS"
+    },
+    "sem_t.SEM_ulNamed": {
+      "category": "lts365_opaque_sync_internal_field",
+      "bases": ["lts365"],
+      "reason": "SylixOS 3.6.5 LTS px_semaphore.h uses opaque SEM_ulPad[5] (56B/align 8 identical to ECS); verified on ECS"
+    },
+    "sem_t.SEM_pvPxSem": {
+      "category": "lts365_opaque_sync_internal_field",
+      "bases": ["lts365"],
+      "reason": "SylixOS 3.6.5 LTS px_semaphore.h places internal SEM_pvPxSem at offset 0 vs offset 24 on ECS (same 56B/align 8 opaque sem_t); verified on ECS"
+    },
+    "sem_t.SEM_ulPad": {
+      "category": "lts365_opaque_sync_internal_field",
+      "bases": ["lts365"],
+      "reason": "SylixOS 3.6.5 LTS px_semaphore.h has SEM_ulPad[5] at offset 16 vs SEM_ulPad[3] at offset 32 on ECS (same 56B/align 8 opaque sem_t); verified on ECS"
+    }
+  },
+  "field_arr_kind": {
+    "posix_spawnattr_t.SPA_padArea": {
+      "category": "union_modeled_as_pad_array",
+      "reason": "SylixOS px_spawn.h declares SPA_padArea as a 40-byte union containing ULONG SPAE_ulPad[5]; offset and sizeof (40) are verified"
+    }
+  },
+  "constants": {
+    "SA_ONESHOT": {
+      "category": "c_unsigned_bit31_vs_rust_c_int",
+      "reason": "SylixOS signal.h defines 0x80000000 (C99 unsigned int) while sa_flags and Rust libc::SA_ONESHOT use c_int (-2147483648)"
+    },
+    "SA_RESETHAND": {
+      "category": "c_unsigned_bit31_vs_rust_c_int",
+      "reason": "Alias of SA_ONESHOT (0x80000000 unsigned in C99 vs c_int in Rust)"
+    },
+    "GRPQUOTA": {
+      "category": "unix_common_no_c_decl",
+      "reason": "Inherited from unix/mod.rs; SylixOS does not provide sys/quota.h"
+    },
+    "USRQUOTA": {
+      "category": "unix_common_no_c_decl",
+      "reason": "Inherited from unix/mod.rs; SylixOS does not provide sys/quota.h"
+    },
+    "SIGIOT": {
+      "category": "unix_common_no_c_decl",
+      "reason": "Inherited from unix/mod.rs (=6=SIGABRT); SylixOS signal.h does not define SIGIOT macro"
+    },
+    "IP_MTU_DISCOVER": {
+      "category": "base_version_added_in_ecs390",
+      "bases": ["ecs365"],
+      "reason": "Added in ecs390 lwip/sockets.h (value 10); absent in ecs365 headers, still verified on ecs390"
+    },
+    "SO_ATTACH_FILTER": {
+      "category": "base_version_added_in_ecs390",
+      "bases": ["ecs365"],
+      "reason": "Added in ecs390 lwip/sockets.h (0x4007); absent in ecs365 headers, still verified on ecs390"
+    },
+    "SO_DETACH_FILTER": {
+      "category": "base_version_added_in_ecs390",
+      "bases": ["ecs365"],
+      "reason": "Added in ecs390 lwip/sockets.h (0x4008); absent in ecs365 headers, still verified on ecs390"
+    },
+    "SO_TIMESTAMP": {
+      "category": "base_version_added_in_ecs390",
+      "bases": ["ecs365"],
+      "reason": "Added in ecs390 lwip/tstamp.h (0x4004); absent in ecs365 headers, still verified on ecs390"
+    },
+    "SO_TIMESTAMPNS": {
+      "category": "base_version_added_in_ecs390",
+      "bases": ["ecs365"],
+      "reason": "Added in ecs390 lwip/tstamp.h (0x4005); absent in ecs365 headers, still verified on ecs390"
+    },
+    "SO_TIMESTAMPING": {
+      "category": "base_version_added_in_ecs390",
+      "bases": ["ecs365"],
+      "reason": "Added in ecs390 lwip/tstamp.h (0x4006); absent in ecs365 headers, still verified on ecs390"
+    }
+  },
+  "fn_sig": {
+    "ttyname_r": {
+      "category": "base_version_abi_diff",
+      "bases": ["ecs365"],
+      "reason": "ecs365 s_api.h declares PCHAR ttyname_r(...) returning char* (non-POSIX), fixed to INT in ecs390; Rust keeps POSIX -> c_int and verifies on ecs390"
+    },
+    "rewinddir": {
+      "category": "known_abi_minor_return",
+      "reason": "SylixOS s_dirent.h returns INT while POSIX and unix/mod.rs declare void return"
+    },
+    "ioctl": {
+      "category": "known_abi_minor_signedness",
+      "reason": "SylixOS sys/ioccom.h declares int ioctl(int, int, ...) while sylixos/mod.rs uses c_uint for 32-bit request codes"
+    },
+    "dladdr": {
+      "category": "c_header_const_qualifier",
+      "reason": "SylixOS dlfcn.h omits const on first void* parameter; Rust libc uses *const c_void"
+    },
+    "execv": {
+      "category": "unix_common_const_qualifier",
+      "reason": "Upstream unix/mod.rs declares argv as *const *const c_char while POSIX C uses char *const []"
+    },
+    "execve": {
+      "category": "unix_common_const_qualifier",
+      "reason": "Upstream unix/mod.rs declares argv/envp as *const *const c_char while POSIX C uses char *const []"
+    },
+    "execvp": {
+      "category": "unix_common_const_qualifier",
+      "reason": "Upstream unix/mod.rs declares argv as *const *const c_char while POSIX C uses char *const []"
+    },
+    "futimes": {
+      "category": "c_header_const_qualifier",
+      "reason": "SylixOS header omits const on struct timeval*; Rust libc uses *const timeval"
+    },
+    "utimes": {
+      "category": "c_header_const_qualifier",
+      "reason": "SylixOS header omits const on struct timeval*; Rust libc uses *const timeval"
+    },
+    "readv": {
+      "category": "c_header_const_qualifier",
+      "reason": "SylixOS header omits const on struct iovec*; Rust libc uses *const iovec"
+    },
+    "gettimeofday": {
+      "category": "opaque_pointer_type_diff",
+      "reason": "SylixOS declares struct timezone* while Rust unix/mod.rs uses *mut c_void (ABI-identical pointer)"
+    },
+    "vprocGetPath": {
+      "category": "kernel_internal_header_only",
+      "reason": "Exported in symbol.c (verified by dyn_sym); prototype lives in kernel-only loader/include/loader_vppatch.h"
+    }
+  },
+  "static_sig": {
+    "environ": {
+      "category": "posix_user_extern_decl",
+      "reason": "Exported by libvpmpdm.so (verified by dyn_sym); POSIX leaves extern char **environ undeclared in headers"
+    }
+  },
+  "rust_fns": {
+    "WCOREDUMP": {
+      "category": "rust_helper_absent_in_c",
+      "reason": "Always returns false in sylixos/mod.rs; SylixOS wait.h does not define WCOREDUMP"
+    },
+    "W_EXITCODE": {
+      "category": "rust_helper_absent_in_c",
+      "reason": "Pure Rust bit-packing helper matching WEXITSTATUS/WTERMSIG; SylixOS wait.h does not define W_EXITCODE"
+    },
+    "W_STOPCODE": {
+      "category": "rust_helper_absent_in_c",
+      "reason": "Pure Rust bit-packing helper matching WSTOPSIG; SylixOS wait.h does not define W_STOPCODE"
+    },
+    "FD_CLR": {
+      "category": "runtime_mutator_macro",
+      "reason": "Mutates fd_set pointer at runtime; fd_set layout and FD_SETSIZE are verified in rodata"
+    },
+    "FD_ISSET": {
+      "category": "runtime_mutator_macro",
+      "reason": "Reads fd_set pointer at runtime; fd_set layout and FD_SETSIZE are verified in rodata"
+    },
+    "FD_SET": {
+      "category": "runtime_mutator_macro",
+      "reason": "Mutates fd_set pointer at runtime; fd_set layout and FD_SETSIZE are verified in rodata"
+    },
+    "FD_ZERO": {
+      "category": "runtime_mutator_macro",
+      "reason": "Zeroes fd_set pointer at runtime; fd_set layout and FD_SETSIZE are verified in rodata"
+    },
+    "CMSG_FIRSTHDR": {
+      "category": "runtime_pointer_macro",
+      "reason": "Dereferences msghdr pointer at runtime; msghdr/cmsghdr layout and CMSG_ALIGN/SPACE/LEN are verified in rodata"
+    },
+    "CMSG_NXTHDR": {
+      "category": "runtime_pointer_macro",
+      "reason": "Walks cmsghdr pointer chain at runtime; msghdr/cmsghdr layout and CMSG_ALIGN/SPACE/LEN are verified in rodata"
+    },
+    "CMSG_DATA": {
+      "category": "runtime_pointer_macro",
+      "reason": "Offsets cmsghdr pointer by CMSG_ALIGN(sizeof(cmsghdr)); both terms are verified in rodata"
+    }
+  },
+  "other_types": {
+    "c_void": {
+      "category": "incomplete_c_void",
+      "reason": "Re-exported core::ffi::c_void; C void is incomplete and has no sizeof"
+    }
+  }
+}

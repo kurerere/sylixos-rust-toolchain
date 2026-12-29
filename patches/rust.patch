@@ -440,6 +440,18 @@ index 436062cf0..3ee19e5fc 100644
      #[cfg(target_os = "vita")]
      pub use crate::os::vita::*;
      #[cfg(target_os = "vxworks")]
+diff --git a/library/std/src/sys/alloc/mod.rs b/library/std/src/sys/alloc/mod.rs
+index 66a2c3be3..49635611e 100644
+--- a/library/std/src/sys/alloc/mod.rs
++++ b/library/std/src/sys/alloc/mod.rs
+@@ -27,6 +27,7 @@
+     target_arch = "hexagon",
+     target_arch = "riscv32",
+     target_arch = "xtensa",
++    target_os = "sylixos",
+ )) {
+     8
+ } else if cfg!(any(
 diff --git a/library/std/src/sys/args/unix.rs b/library/std/src/sys/args/unix.rs
 index 197931d8c..7282daee7 100644
 --- a/library/std/src/sys/args/unix.rs
@@ -465,6 +477,43 @@ index 858a95882..61311a86c 100644
      _ => false,
  };
  
+diff --git a/library/std/src/sys/cmath.rs b/library/std/src/sys/cmath.rs
+index 210408714..60870d67a 100644
+--- a/library/std/src/sys/cmath.rs
++++ b/library/std/src/sys/cmath.rs
+@@ -21,7 +21,9 @@
+     pub safe fn sinh(n: f64) -> f64;
+     pub safe fn tan(n: f64) -> f64;
+     pub safe fn tanh(n: f64) -> f64;
++    #[cfg(not(target_os = "sylixos"))]
+     pub safe fn tgamma(n: f64) -> f64;
++    #[cfg(not(target_os = "sylixos"))]
+     pub safe fn tgammaf(n: f32) -> f32;
+     pub safe fn lgamma_r(n: f64, s: &mut i32) -> f64;
+     #[cfg(not(target_os = "aix"))]
+@@ -128,3 +130,22 @@ pub fn tanhf(n: f32) -> f32 {
+ pub fn lgammaf_r(n: f32, s: &mut i32) -> f32 {
+     lgamma_r(n.into(), s) as f32
+ }
++
++#[cfg(target_os = "sylixos")]
++#[inline]
++pub fn tgamma(n: f64) -> f64 {
++    if n == f64::NEG_INFINITY || (n < 0.0 && n.trunc() == n) {
++        return f64::NAN;
++    }
++    unsafe extern "C" {
++        #[link_name = "tgamma"]
++        safe fn c_tgamma(n: f64) -> f64;
++    }
++    c_tgamma(n)
++}
++
++#[cfg(target_os = "sylixos")]
++#[inline]
++pub fn tgammaf(n: f32) -> f32 {
++    tgamma(n as f64) as f32
++}
 diff --git a/library/std/src/sys/env_consts.rs b/library/std/src/sys/env_consts.rs
 index b14160cf4..2420ebc9b 100644
 --- a/library/std/src/sys/env_consts.rs
@@ -1107,10 +1156,10 @@ index f56163757..749b9e2bd 100644
          target_os = "horizon",
 diff --git a/library/std/src/sys/process/unix/sylixos.rs b/library/std/src/sys/process/unix/sylixos.rs
 new file mode 100644
-index 000000000..0eb622440
+index 000000000..59c0bc48e
 --- /dev/null
 +++ b/library/std/src/sys/process/unix/sylixos.rs
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,438 @@
 +#![forbid(unsafe_op_in_unsafe_fn)]
 +
 +use libc::{c_char, c_int, pid_t};
@@ -1468,11 +1517,21 @@ index 000000000..0eb622440
 +        ExitStatus(status)
 +    }
 +
++    fn is_tainted_exit(&self) -> bool {
++        !libc::WIFSTOPPED(self.0)
++            && libc::WIFSIGNALED(self.0)
++            && matches!(libc::WTERMSIG(self.0), libc::SIGKILL | libc::SIGTERM)
++            && libc::WEXITSTATUS(self.0) != 1
++    }
++
 +    fn exited(&self) -> bool {
-+        libc::WIFEXITED(self.0)
++        !libc::WIFSTOPPED(self.0) && (libc::WIFEXITED(self.0) || self.is_tainted_exit())
 +    }
 +
 +    pub fn exit_ok(&self) -> Result<(), ExitStatusError> {
++        if self.exited() && libc::WEXITSTATUS(self.0) == 0 {
++            return Ok(());
++        }
 +        match NonZero::try_from(self.0) {
 +            Ok(failure) => Err(ExitStatusError(failure)),
 +            Err(_) => Ok(()),
@@ -1484,7 +1543,8 @@ index 000000000..0eb622440
 +    }
 +
 +    pub fn signal(&self) -> Option<i32> {
-+        libc::WIFSIGNALED(self.0).then(|| libc::WTERMSIG(self.0))
++        (!libc::WIFSTOPPED(self.0) && libc::WIFSIGNALED(self.0) && !self.is_tainted_exit())
++            .then(|| libc::WTERMSIG(self.0))
 +    }
 +
 +    pub fn core_dumped(&self) -> bool {
