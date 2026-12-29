@@ -7,10 +7,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 RUST_DIR="${REPO_ROOT}/rust"
 DIST_ROOT="${REPO_ROOT}/dist"
-DIST_NAME="aarch64-unknown-sylixos-toolchain"
+DIST_NAME="sylixos-rust-toolchain-aarch64"
 DIST_DIR="${DIST_ROOT}/${DIST_NAME}"
 STAGE1_DIR="${RUST_DIR}/build/host/stage1"
-TARBALL_PATH="${DIST_ROOT}/rust-sylixos-aarch64-x86_64-linux.tar.gz"
+TARBALL_PATH="${DIST_ROOT}/sylixos-rust-toolchain-aarch64-x86_64-linux.tar.gz"
 
 PACK_ONLY=0
 NO_LINK=0
@@ -25,7 +25,7 @@ Usage: SYLIXOS_BASE=<path> build-toolchain.sh [OPTIONS]
 Options:
   --pack-only             Reuse existing rust/build/host/stage1 without full x.py rebuild
   --no-link               Skip rustup toolchain link
-  --tarball               Generate dist/rust-sylixos-aarch64-x86_64-linux.tar.gz and .sha256 (default)
+  --tarball               Generate dist/sylixos-rust-toolchain-aarch64-x86_64-linux.tar.gz and .sha256 (default)
   --no-tarball            Skip generating release tarball and sha256
   --tarball-path <path>   Custom output path for release .tar.gz
   --strip                 Strip host ELF binaries with strip --strip-unneeded

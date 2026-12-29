@@ -114,10 +114,6 @@ export_repo_patch() {
 
     local tmp_index="${TMP_DIR}/${name}.index"
     local raw_patch="${TMP_DIR}/${name}.patch"
-    local pathspecs=("--")
-    if [[ -n "${exclude_submodule}" ]]; then
-        pathspecs+=(":!${exclude_submodule}")
-    fi
 
     GIT_INDEX_FILE="${tmp_index}" git -C "${repo_dir}" read-tree HEAD
 

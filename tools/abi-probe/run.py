@@ -292,7 +292,7 @@ def compile_rust_probe(probe_dir, rustc_path, cargo_bin, target, out_obj, build_
 
 def detect_default_rustc(repo_root):
     candidates = [
-        os.path.join(repo_root, "dist", "aarch64-unknown-sylixos-toolchain", "bin", "rustc"),
+        os.path.join(repo_root, "dist", "sylixos-rust-toolchain-aarch64", "bin", "rustc"),
         os.path.join(repo_root, "rust", "build", "host", "stage1", "bin", "rustc"),
     ]
     for path in candidates:
