@@ -1,0 +1,29 @@
+{
+  "arch": "aarch64",
+  "crt-objects-fallback": "false",
+  "data-layout": "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32",
+  "default-uwtable": true,
+  "dynamic-linking": true,
+  "eh-frame-header": false,
+  "features": "+v8a,+reserve-x18,+strict-align",
+  "has-rpath": false,
+  "has-thread-local": true,
+  "linker": "aarch64-sylixos-rust-ld",
+  "linker-flavor": "gnu-cc",
+  "llvm-target": "aarch64-unknown-none",
+  "max-atomic-width": 128,
+  "no-default-libraries": false,
+  "os": "sylixos",
+  "panic-strategy": "abort",
+  "position-independent-executables": false,
+  "relocation-model": "pic",
+  "relro-level": "none",
+  "stack-probes": {
+    "kind": "inline"
+  },
+  "target-family": [
+    "unix"
+  ],
+  "target-pointer-width": 64,
+  "tls-model": "emulated"
+}

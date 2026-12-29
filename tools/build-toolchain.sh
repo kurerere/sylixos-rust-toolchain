@@ -1,0 +1,372 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PYTHONDONTWRITEBYTECODE=1
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+RUST_DIR="${REPO_ROOT}/rust"
+DIST_ROOT="${REPO_ROOT}/dist"
+DIST_NAME="aarch64-unknown-sylixos-toolchain"
+DIST_DIR="${DIST_ROOT}/${DIST_NAME}"
+STAGE1_DIR="${RUST_DIR}/build/host/stage1"
+TARBALL_PATH="${DIST_ROOT}/rust-sylixos-aarch64-x86_64-linux.tar.gz"
+
+PACK_ONLY=0
+NO_LINK=0
+MAKE_TARBALL=1
+STRIP_HOST="${STRIP_HOST:-0}"
+TOOLCHAIN_NAME="sylixos"
+
+usage() {
+    cat <<'EOF'
+Usage: SYLIXOS_BASE=<path> build-toolchain.sh [OPTIONS]
+
+Options:
+  --pack-only             Reuse existing rust/build/host/stage1 without full x.py rebuild
+  --no-link               Skip rustup toolchain link
+  --tarball               Generate dist/rust-sylixos-aarch64-x86_64-linux.tar.gz and .sha256 (default)
+  --no-tarball            Skip generating release tarball and sha256
+  --tarball-path <path>   Custom output path for release .tar.gz
+  --strip                 Strip host ELF binaries with strip --strip-unneeded
+  --no-strip              Keep unstripped host ELF binaries (default)
+  --toolchain-name <name> Name used for rustup toolchain link (default: sylixos)
+  -h, --help              Show this help message
+
+Environment:
+  SYLIXOS_BASE            Required path to SylixOS Base directory
+  CARGO_BIN               Optional path to host cargo binary (defaults to cargo in PATH)
+  SYLIXOS_CC              Optional path to aarch64-sylixos-elf-gcc
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --pack-only)
+            PACK_ONLY=1
+            shift
+            ;;
+        --no-link)
+            NO_LINK=1
+            shift
+            ;;
+        --tarball)
+            MAKE_TARBALL=1
+            shift
+            ;;
+        --no-tarball)
+            MAKE_TARBALL=0
+            shift
+            ;;
+        --tarball-path)
+            if [[ $# -lt 2 ]]; then
+                echo "error: --tarball-path requires a value" >&2
+                exit 1
+            fi
+            TARBALL_PATH="$2"
+            MAKE_TARBALL=1
+            shift 2
+            ;;
+        --strip)
+            STRIP_HOST=1
+            shift
+            ;;
+        --no-strip)
+            STRIP_HOST=0
+            shift
+            ;;
+        --toolchain-name)
+            if [[ $# -lt 2 ]]; then
+                echo "error: --toolchain-name requires a value" >&2
+                exit 1
+            fi
+            TOOLCHAIN_NAME="$2"
+            shift 2
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+    esac
+done
+
+if [[ -z "${SYLIXOS_BASE:-}" ]]; then
+    echo "error: SYLIXOS_BASE is not set" >&2
+    echo "hint: SYLIXOS_BASE=/path/to/sylixos-base $0" >&2
+    exit 1
+fi
+if [[ ! -d "${SYLIXOS_BASE}" ]]; then
+    echo "error: SYLIXOS_BASE does not exist: ${SYLIXOS_BASE}" >&2
+    exit 1
+fi
+
+export PATH="${REPO_ROOT}/tools:${PATH}"
+export SYLIXOS_BASE
+
+resolve_host_cargo() {
+    local candidate=""
+    if [[ -n "${CARGO_BIN:-}" ]]; then
+        candidate="${CARGO_BIN}"
+        if [[ ! -x "${candidate}" ]]; then
+            echo "error: CARGO_BIN is not executable: ${candidate}" >&2
+            exit 1
+        fi
+    else
+        candidate="$(command -v cargo || true)"
+        if [[ -z "${candidate}" ]]; then
+            echo "error: cargo not found in PATH; set CARGO_BIN or install cargo" >&2
+            exit 1
+        fi
+    fi
+
+    local resolved
+    resolved="$(readlink -f "${candidate}" 2>/dev/null || echo "${candidate}")"
+    if [[ "$(basename "${resolved}")" == "rustup" ]]; then
+        if ! command -v rustup >/dev/null 2>&1; then
+            echo "error: ${candidate} is a rustup shim but rustup is not in PATH; set CARGO_BIN to a real cargo binary" >&2
+            exit 1
+        fi
+        local via_rustup=""
+        via_rustup="$(rustup which cargo 2>/dev/null || true)"
+        if [[ -n "${via_rustup}" && -x "${via_rustup}" && "${via_rustup}" != "${DIST_DIR}/"* ]]; then
+            resolved="${via_rustup}"
+        else
+            local tc
+            while read -r tc _; do
+                [[ -n "${tc}" && "${tc}" != "${TOOLCHAIN_NAME}" ]] || continue
+                via_rustup="$(rustup which --toolchain "${tc}" cargo 2>/dev/null || true)"
+                if [[ -n "${via_rustup}" && -x "${via_rustup}" && "${via_rustup}" != "${DIST_DIR}/"* ]]; then
+                    resolved="${via_rustup}"
+                    break
+                fi
+            done < <(rustup toolchain list 2>/dev/null || true)
+        fi
+        if [[ "$(basename "${resolved}")" == "rustup" ]]; then
+            echo "error: failed to resolve non-shim host cargo binary; set CARGO_BIN explicitly" >&2
+            exit 1
+        fi
+    fi
+
+    echo "${resolved}"
+}
+
+rustdoc_matches_stage1() {
+    local doc_bin="$1"
+    [[ -x "${doc_bin}" ]] || return 1
+    local driver_name=""
+    driver_name="$(readelf -d "${doc_bin}" 2>/dev/null | sed -n 's/.*Shared library: \[\(librustc_driver-[^]]*\.so\)\].*/\1/p' | head -n 1)"
+    if [[ -z "${driver_name}" ]]; then
+        return 0
+    fi
+    [[ -e "${STAGE1_DIR}/lib/${driver_name}" ]]
+}
+
+locate_stage1_rustdoc() {
+    local candidates=(
+        "${STAGE1_DIR}/bin/rustdoc"
+        "${RUST_DIR}/build/host/stage1-tools/x86_64-unknown-linux-gnu/release/rustdoc-tool-binary"
+    )
+    local c
+    for c in "${candidates[@]}"; do
+        if rustdoc_matches_stage1 "${c}"; then
+            echo "${c}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+HOST_CARGO="$(resolve_host_cargo)"
+
+if [[ "${PACK_ONLY}" -eq 0 ]]; then
+    cd "${RUST_DIR}"
+    python3 x.py build --stage 1 src/tools/rustdoc --target x86_64-unknown-linux-gnu
+    python3 x.py build --stage 1 library/std library/test library/proc_macro --target x86_64-unknown-linux-gnu,aarch64-unknown-sylixos
+fi
+
+if [[ ! -x "${STAGE1_DIR}/bin/rustc" ]]; then
+    echo "error: stage1 rustc not found at ${STAGE1_DIR}/bin/rustc; run without --pack-only first" >&2
+    exit 1
+fi
+
+RUSTDOC_SRC="$(locate_stage1_rustdoc || true)"
+if [[ -z "${RUSTDOC_SRC}" ]]; then
+    echo "error: no stage1 rustdoc matching ${STAGE1_DIR}/lib/librustc_driver-*.so; run without --pack-only first" >&2
+    exit 1
+fi
+
+mkdir -p "${DIST_ROOT}"
+STAGING_DIR="${DIST_ROOT}/.${DIST_NAME}.staging.$$"
+OLD_DIR="${DIST_ROOT}/.${DIST_NAME}.old.$$"
+TMP_TARBALL=""
+
+cleanup() {
+    rm -rf "${STAGING_DIR}" "${OLD_DIR}"
+    if [[ -n "${TMP_TARBALL}" ]]; then
+        rm -f "${TMP_TARBALL}"
+    fi
+}
+trap cleanup EXIT
+
+mkdir -p "${STAGING_DIR}/bin" "${STAGING_DIR}/lib" \
+    "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib" \
+    "${STAGING_DIR}/lib/rustlib/aarch64-unknown-sylixos/lib"
+
+cp -L "${STAGE1_DIR}/bin/rustc" "${STAGING_DIR}/bin/rustc"
+cp -L "${RUSTDOC_SRC}" "${STAGING_DIR}/bin/rustdoc"
+cp -L "${HOST_CARGO}" "${STAGING_DIR}/bin/cargo"
+cp -L "${REPO_ROOT}/tools/aarch64-sylixos-rust-ld" "${STAGING_DIR}/bin/aarch64-sylixos-rust-ld"
+chmod 755 "${STAGING_DIR}/bin/rustc" "${STAGING_DIR}/bin/rustdoc" "${STAGING_DIR}/bin/cargo" "${STAGING_DIR}/bin/aarch64-sylixos-rust-ld"
+
+for f in "${STAGE1_DIR}/lib/"*.so*; do
+    [[ -e "$f" ]] || continue
+    cp -a "$f" "${STAGING_DIR}/lib/"
+done
+
+if [[ -d "${STAGE1_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/bin" ]]; then
+    mkdir -p "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/bin"
+    cp -a "${STAGE1_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/bin/." "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/bin/"
+fi
+
+for f in "${STAGE1_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib/"*; do
+    [[ -e "$f" ]] || continue
+    cp -a "$f" "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib/"
+done
+
+for f in "${STAGE1_DIR}/lib/rustlib/aarch64-unknown-sylixos/lib/"*; do
+    [[ -e "$f" ]] || continue
+    cp -a "$f" "${STAGING_DIR}/lib/rustlib/aarch64-unknown-sylixos/lib/"
+done
+
+for target in x86_64-unknown-linux-gnu aarch64-unknown-sylixos; do
+    tlib="${STAGING_DIR}/lib/rustlib/${target}/lib"
+    std_rlib_count=0
+    for rlib in "${tlib}"/*.rlib; do
+        [[ -e "${rlib}" ]] || continue
+        base="${rlib%.rlib}"
+        if [[ ! -f "${base}.rmeta" ]]; then
+            echo "error: missing matching .rmeta for ${rlib}" >&2
+            exit 1
+        fi
+        if [[ "$(basename "${rlib}")" == libstd-*.rlib ]]; then
+            std_rlib_count=$((std_rlib_count + 1))
+        fi
+    done
+    for rmeta in "${tlib}"/*.rmeta; do
+        [[ -e "${rmeta}" ]] || continue
+        base="${rmeta%.rmeta}"
+        if [[ ! -f "${base}.rlib" ]]; then
+            echo "error: orphan .rmeta without matching .rlib: ${rmeta}" >&2
+            exit 1
+        fi
+    done
+    if [[ "${std_rlib_count}" -ne 1 ]]; then
+        echo "error: expected exactly 1 libstd-*.rlib in ${tlib}, found ${std_rlib_count}" >&2
+        exit 1
+    fi
+done
+
+if command -v patchelf >/dev/null 2>&1; then
+    patchelf --set-rpath '$ORIGIN/../lib' "${STAGING_DIR}/bin/rustc"
+    patchelf --set-rpath '$ORIGIN/../lib' "${STAGING_DIR}/bin/rustdoc"
+    for so in "${STAGING_DIR}/lib/"librustc_driver-*.so; do
+        [[ -f "${so}" ]] || continue
+        patchelf --set-rpath '$ORIGIN' "${so}"
+    done
+fi
+
+if [[ "${STRIP_HOST}" -eq 1 ]]; then
+    if ! command -v strip >/dev/null 2>&1; then
+        echo "error: --strip requested but strip is not installed" >&2
+        exit 1
+    fi
+    strip_targets=(
+        "${STAGING_DIR}/bin/rustc"
+        "${STAGING_DIR}/bin/rustdoc"
+        "${STAGING_DIR}/bin/cargo"
+    )
+    for so in "${STAGING_DIR}/lib/"librustc_driver-*.so "${STAGING_DIR}/lib/"libLLVM.so.*; do
+        [[ -f "${so}" ]] || continue
+        strip_targets+=("${so}")
+    done
+    if [[ -d "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/bin" ]]; then
+        while IFS= read -r -d '' binfile; do
+            if file -b "${binfile}" | grep -q "ELF"; then
+                strip_targets+=("${binfile}")
+            fi
+        done < <(find "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/bin" -type f -print0)
+    fi
+    for item in "${strip_targets[@]}"; do
+        chmod u+w "${item}"
+        strip --strip-unneeded "${item}"
+    done
+fi
+
+verify_elf_deps() {
+    local target_bin="$1"
+    local ldd_out
+    ldd_out="$(ldd "${target_bin}")"
+    if echo "${ldd_out}" | grep -q "not found"; then
+        echo "error: unresolved shared library in ${target_bin}" >&2
+        echo "${ldd_out}" >&2
+        exit 1
+    fi
+    if echo "${ldd_out}" | grep -q "rust/build"; then
+        echo "error: ${target_bin} still references rust/build" >&2
+        echo "${ldd_out}" >&2
+        exit 1
+    fi
+}
+
+verify_elf_deps "${STAGING_DIR}/bin/rustc"
+verify_elf_deps "${STAGING_DIR}/bin/rustdoc"
+verify_elf_deps "${STAGING_DIR}/bin/cargo"
+for so in "${STAGING_DIR}/lib/"librustc_driver-*.so; do
+    [[ -f "${so}" ]] || continue
+    verify_elf_deps "${so}"
+done
+
+env -i PATH="/usr/local/bin:/usr/bin:/bin" "${STAGING_DIR}/bin/rustc" -V >/dev/null
+env -i PATH="/usr/local/bin:/usr/bin:/bin" "${STAGING_DIR}/bin/rustdoc" -V >/dev/null
+env -i PATH="/usr/local/bin:/usr/bin:/bin" "${STAGING_DIR}/bin/cargo" -V >/dev/null
+
+if [[ -e "${DIST_DIR}" ]]; then
+    mv "${DIST_DIR}" "${OLD_DIR}"
+fi
+mv "${STAGING_DIR}" "${DIST_DIR}"
+rm -rf "${OLD_DIR}"
+
+if [[ "${NO_LINK}" -eq 0 ]]; then
+    if ! command -v rustup >/dev/null 2>&1; then
+        echo "error: rustup not found in PATH; re-run with --no-link to skip linking" >&2
+        exit 1
+    fi
+    rustup toolchain link "${TOOLCHAIN_NAME}" "${DIST_DIR}"
+fi
+
+if [[ "${MAKE_TARBALL}" -eq 1 ]]; then
+    mkdir -p "$(dirname "${TARBALL_PATH}")"
+    TMP_TARBALL="${TARBALL_PATH}.tmp.$$"
+    tar -C "${DIST_ROOT}" -czf "${TMP_TARBALL}" "${DIST_NAME}"
+    mv -f "${TMP_TARBALL}" "${TARBALL_PATH}"
+    TMP_TARBALL=""
+    SHA256_PATH="${TARBALL_PATH}.sha256"
+    (
+        cd "$(dirname "${TARBALL_PATH}")"
+        sha256sum "$(basename "${TARBALL_PATH}")" > "$(basename "${SHA256_PATH}")"
+    )
+fi
+
+msg="Packaged toolchain at ${DIST_DIR}"
+if [[ "${NO_LINK}" -eq 0 ]]; then
+    msg="${msg} (linked as '${TOOLCHAIN_NAME}')"
+fi
+if [[ "${MAKE_TARBALL}" -eq 1 ]]; then
+    msg="${msg}; tarball=${TARBALL_PATH}"
+fi
+echo "${msg}"

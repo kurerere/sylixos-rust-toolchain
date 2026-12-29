@@ -1,0 +1,106 @@
+diff --git a/src/symbolize/mod.rs b/src/symbolize/mod.rs
+index d221ce8..2d06a41 100644
+--- a/src/symbolize/mod.rs
++++ b/src/symbolize/mod.rs
+@@ -441,10 +441,17 @@ cfg_if::cfg_if! {
+         any(unix, all(windows, target_env = "gnu")),
+         not(target_vendor = "uwp"),
+         not(target_os = "emscripten"),
++        not(target_os = "sylixos"),
+         any(not(backtrace_in_libstd), feature = "backtrace"),
+     ))] {
+         mod gimli;
+         use gimli as imp;
++    } else if #[cfg(all(
++        target_os = "sylixos",
++        any(not(backtrace_in_libstd), feature = "backtrace"),
++    ))] {
++        mod dladdr;
++        use dladdr as imp;
+     } else {
+         mod noop;
+         use noop as imp;
+diff --git a/src/symbolize/dladdr.rs b/src/symbolize/dladdr.rs
+new file mode 100644
+index 0000000..9a4671a
+--- /dev/null
++++ b/src/symbolize/dladdr.rs
+@@ -0,0 +1,78 @@
++use super::{BytesOrWideString, ResolveWhat, SymbolName};
++use core::ffi::{CStr, c_void};
++use core::marker;
++use core::mem::MaybeUninit;
++
++#[cfg(all(feature = "std", backtrace_in_libstd))]
++use crate::path::Path;
++#[cfg(all(feature = "std", not(backtrace_in_libstd)))]
++use ::std::path::Path;
++
++pub unsafe fn resolve(what: ResolveWhat<'_>, cb: &mut dyn FnMut(&super::Symbol)) {
++    let addr = what.address_or_ip();
++    if addr.is_null() {
++        return;
++    }
++    let mut info = MaybeUninit::<libc::Dl_info>::zeroed();
++    let ret = unsafe { libc::dladdr(addr, info.as_mut_ptr()) };
++    if ret == 0 {
++        return;
++    }
++    let info = unsafe { info.assume_init() };
++    if info.dli_sname.is_null() && info.dli_saddr.is_null() {
++        return;
++    }
++    cb(&super::Symbol {
++        inner: Symbol {
++            info,
++            _marker: marker::PhantomData,
++        },
++    });
++}
++
++pub struct Symbol<'a> {
++    info: libc::Dl_info,
++    _marker: marker::PhantomData<&'a i32>,
++}
++
++impl Symbol<'_> {
++    pub fn name(&self) -> Option<SymbolName<'_>> {
++        if self.info.dli_sname.is_null() {
++            None
++        } else {
++            let bytes = unsafe { CStr::from_ptr(self.info.dli_sname) }.to_bytes();
++            if bytes.is_empty() {
++                None
++            } else {
++                Some(SymbolName::new(bytes))
++            }
++        }
++    }
++
++    pub fn addr(&self) -> Option<*mut c_void> {
++        if self.info.dli_saddr.is_null() {
++            None
++        } else {
++            Some(self.info.dli_saddr)
++        }
++    }
++
++    pub fn filename_raw(&self) -> Option<BytesOrWideString<'_>> {
++        None
++    }
++
++    #[cfg(feature = "std")]
++    pub fn filename(&self) -> Option<&Path> {
++        None
++    }
++
++    pub fn lineno(&self) -> Option<u32> {
++        None
++    }
++
++    pub fn colno(&self) -> Option<u32> {
++        None
++    }
++}
++
++pub unsafe fn clear_symbol_cache() {}

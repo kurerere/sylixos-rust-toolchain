@@ -1,0 +1,16 @@
+[workspace]
+members = [
+    ".",
+    "macros",
+    "cdylib-plugin",
+]
+resolver = "2"
+
+[package]
+name = "std-suite"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+libc = { path = "../../libc" }
+std-suite-macros = { path = "macros" }

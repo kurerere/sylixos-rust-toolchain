@@ -1,0 +1,30 @@
+[package]
+name = "realworld-app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+bytes = "1"
+clap = { version = "4", features = ["derive"] }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+num_cpus = "1"
+parking_lot = "0.12"
+rand = "0.9"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
+
+[patch.crates-io]
+libc = { path = "../../libc" }
+getrandom_03 = { package = "getrandom", path = "../../crates/getrandom-0.3" }
+socket2 = { path = "../../crates/socket2" }
+mio = { path = "../../crates/mio" }
+tokio = { path = "../../crates/tokio" }
+parking_lot_core = { path = "../../crates/parking_lot_core" }
+num_cpus = { path = "../../crates/num_cpus" }

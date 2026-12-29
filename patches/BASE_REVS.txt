@@ -1,0 +1,8 @@
+libc_repo=https://github.com/rust-lang/libc.git
+libc_tag=0.2.192
+libc_rev=898887761a5cc756e40aedf055397feb7a77adce
+rust_repo=https://github.com/rust-lang/rust.git
+rust_tag=1.100.1
+rust_rev=20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+backtrace_repo=https://github.com/rust-lang/backtrace-rs.git
+backtrace_rev=d902726a1dcdc1e1c66f73d1162181b5423c645b
