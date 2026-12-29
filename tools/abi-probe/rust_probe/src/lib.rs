@@ -472,6 +472,14 @@ val_i!(__abi_sval_MAP_SHARED, libc::MAP_SHARED);
 val_i!(__abi_sval_MAP_PRIVATE, libc::MAP_PRIVATE);
 val_i!(__abi_sval_MAP_FIXED, libc::MAP_FIXED);
 val_i!(__abi_sval_MAP_ANONYMOUS, libc::MAP_ANONYMOUS);
+val_i!(__abi_sval_MS_ASYNC, libc::MS_ASYNC);
+val_i!(__abi_sval_MS_SYNC, libc::MS_SYNC);
+val_i!(__abi_sval_MS_INVALIDATE, libc::MS_INVALIDATE);
+val_i!(__abi_sval_POSIX_MADV_NORMAL, libc::POSIX_MADV_NORMAL);
+val_i!(__abi_sval_POSIX_MADV_RANDOM, libc::POSIX_MADV_RANDOM);
+val_i!(__abi_sval_POSIX_MADV_SEQUENTIAL, libc::POSIX_MADV_SEQUENTIAL);
+val_i!(__abi_sval_POSIX_MADV_WILLNEED, libc::POSIX_MADV_WILLNEED);
+val_i!(__abi_sval_POSIX_MADV_DONTNEED, libc::POSIX_MADV_DONTNEED);
 
 val_i!(__abi_sval_RTLD_LAZY, libc::RTLD_LAZY);
 val_i!(__abi_sval_RTLD_NOW, libc::RTLD_NOW);

@@ -690,6 +690,12 @@ pub const MS_ASYNC: c_int = 1;
 pub const MS_SYNC: c_int = 2;
 pub const MS_INVALIDATE: c_int = 4;
 
+pub const POSIX_MADV_NORMAL: c_int = 0;
+pub const POSIX_MADV_RANDOM: c_int = 1;
+pub const POSIX_MADV_SEQUENTIAL: c_int = 2;
+pub const POSIX_MADV_WILLNEED: c_int = 3;
+pub const POSIX_MADV_DONTNEED: c_int = 4;
+
 pub const AF_UNSPEC: c_int = 0;
 pub const AF_UNIX: c_int = 1;
 pub const AF_LOCAL: c_int = AF_UNIX;
@@ -1393,6 +1399,8 @@ extern "C" {
         fd: c_int,
         offset: off64_t,
     ) -> *mut c_void;
+    pub fn msync(addr: *mut c_void, len: size_t, flags: c_int) -> c_int;
+    pub fn posix_madvise(addr: *mut c_void, len: size_t, advice: c_int) -> c_int;
 
     pub fn uname(buf: *mut utsname) -> c_int;
     pub fn getpagesize() -> c_int;

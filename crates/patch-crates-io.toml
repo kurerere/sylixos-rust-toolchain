@@ -9,3 +9,4 @@ mio = { path = "./crates/mio" }
 tokio = { path = "./crates/tokio" }
 parking_lot_core = { path = "./crates/parking_lot_core" }
 num_cpus = { path = "./crates/num_cpus" }
+memmap2 = { path = "./crates/memmap2" }
