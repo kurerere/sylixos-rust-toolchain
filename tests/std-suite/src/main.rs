@@ -14,6 +14,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use std_suite_macros::{SuiteMarker, suite_magic};
 
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<fs::Metadata>();
+};
+
 #[derive(SuiteMarker)]
 struct SuiteProbe;
 

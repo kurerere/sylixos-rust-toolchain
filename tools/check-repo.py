@@ -271,6 +271,16 @@ def iter_policy_files(root: Path) -> list[Path]:
                 continue
             if p.suffix in {".rs", ".c", ".toml"}:
                 files.append(p)
+    crates_dir = root / "crates"
+    if crates_dir.is_dir():
+        for p in sorted(crates_dir.rglob("*.rs")):
+            if not p.is_file():
+                continue
+            rel_parts = p.relative_to(crates_dir).parts
+            if "target" in rel_parts or "__pycache__" in rel_parts:
+                continue
+            if p.name == "sylixos.rs" or "sylixos" in rel_parts[:-1]:
+                files.append(p)
     for extra in (root / "crates" / "patch-crates-io.toml", root / "README.md"):
         if extra.is_file():
             files.append(extra)

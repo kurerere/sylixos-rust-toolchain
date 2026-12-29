@@ -531,3 +531,9 @@ val_i!(__abi_sval_FNM_CASEFOLD, libc::FNM_CASEFOLD);
 val_i!(__abi_sval_PATH_MAX, libc::PATH_MAX);
 val_i!(__abi_sval_NAME_MAX, libc::NAME_MAX);
 val_i!(__abi_sval_FD_SETSIZE, libc::FD_SETSIZE);
+
+const _: fn() = || {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<libc::stat>();
+    assert_send_sync::<libc::stat64>();
+};

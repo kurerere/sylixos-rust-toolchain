@@ -239,10 +239,16 @@ def check_dynamic(readelf, path):
     return errors, needed
 
 
+EL0_TRAP_MRS_BASES = {
+    0xD5380600: "id_aa64isar0_el1",
+    0xD5380400: "id_aa64pfr0_el1",
+}
+
+
 def check_disassembly(objdump, path):
     out = subprocess.check_output([objdump, "-d", path], text=True, errors="replace")
     errors = []
-    insn_re = re.compile(r"^\s*[0-9a-fA-F]+:\s+[0-9a-fA-F]+\s+(.*)$")
+    insn_re = re.compile(r"^\s*[0-9a-fA-F]+:\s+([0-9a-fA-F]+)\s+(.*)$")
     x18_re = re.compile(r"\b[xw]18\b", re.IGNORECASE)
     lse_re = re.compile(r"__aarch64_(cas|swp|ldadd|ldclr|ldset|ldeor)[0-9_a-z]*")
 
@@ -250,7 +256,8 @@ def check_disassembly(objdump, path):
         m = insn_re.match(line)
         if not m:
             continue
-        raw_insn = m.group(1)
+        word_hex = m.group(1)
+        raw_insn = m.group(2)
         if lse_re.search(raw_insn):
             errors.append(f"forbidden LSE outline-atomic reference in disassembly: {line.strip()}")
             if len(errors) >= 10:
@@ -261,6 +268,17 @@ def check_disassembly(objdump, path):
             errors.append(f"forbidden x18/w18 register operand in disassembly: {line.strip()}")
             if len(errors) >= 10:
                 break
+        if len(word_hex) == 8 and cleaned.lstrip().lower().startswith("mrs"):
+            word_val = int(word_hex, 16)
+            base_word = word_val & 0xFFFFFFE0
+            if base_word in EL0_TRAP_MRS_BASES and word_val != base_word:
+                sysreg = EL0_TRAP_MRS_BASES[base_word]
+                errors.append(
+                    f"forbidden unpinned mrs for {sysreg} (0x{word_hex.lower()}): {line.strip()}; "
+                    f'pin output to out("x0") so ECS 3.9.0+ SRTP archSrtpEL0TrapHandle matches 0x{base_word:08x}'
+                )
+                if len(errors) >= 10:
+                    break
     return errors
 
 
