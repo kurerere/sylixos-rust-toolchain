@@ -1,0 +1,11 @@
+.*.swp
+doc
+tags
+examples/ss10pusa.csv
+build
+target
+Cargo.lock
+bench_large/huge
+tmp
+/nftw
+/fts

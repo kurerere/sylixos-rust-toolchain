@@ -132,6 +132,30 @@ s! {
         __ss_pad2: [c_char; 112],
     }
 
+    pub struct sockaddr_dl {
+        pub sdl_len: c_uchar,
+        pub sdl_family: c_uchar,
+        pub sdl_index: c_ushort,
+        pub sdl_type: c_uchar,
+        pub sdl_nlen: c_uchar,
+        pub sdl_alen: c_uchar,
+        pub sdl_slen: c_uchar,
+        pub sdl_data: [c_char; 12],
+        pub sdl_rcf: c_ushort,
+        pub sdl_route: [c_ushort; 16],
+    }
+
+    pub struct sockaddr_ll {
+        pub sll_len: c_uchar,
+        pub sll_family: c_uchar,
+        pub sll_protocol: c_ushort,
+        pub sll_ifindex: c_int,
+        pub sll_hatype: c_ushort,
+        pub sll_pkttype: c_uchar,
+        pub sll_halen: c_uchar,
+        pub sll_addr: [c_uchar; 8],
+    }
+
     pub struct addrinfo {
         pub ai_flags: c_int,
         pub ai_family: c_int,
@@ -385,6 +409,11 @@ s! {
         pub SPA_ulPad: [c_ulong; 16],
     }
 }
+
+unsafe impl Send for stat {}
+unsafe impl Sync for stat {}
+unsafe impl Send for stat64 {}
+unsafe impl Sync for stat64 {}
 
 pub const EXIT_SUCCESS: c_int = 0;
 pub const EXIT_FAILURE: c_int = 1;

@@ -1,0 +1,194 @@
+// Copyright 2018 MaidSafe.net limited.
+//
+// This SAFE Network Software is licensed to you under the MIT license <LICENSE-MIT
+// http://opensource.org/licenses/MIT> or the Modified BSD license <LICENSE-BSD
+// https://opensource.org/licenses/BSD-3-Clause>, at your option. This file may not be copied,
+// modified, or distributed except according to those terms. Please review the Licences for the
+// specific language governing permissions and limitations relating to use of the SAFE Network
+// Software.
+
+#[cfg(not(windows))]
+use libc::{sockaddr, sockaddr_in, sockaddr_in6, AF_INET, AF_INET6};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::ptr::NonNull;
+#[cfg(windows)]
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, SOCKADDR as sockaddr, SOCKADDR_IN as sockaddr_in,
+    SOCKADDR_IN6 as sockaddr_in6,
+};
+
+pub fn to_ipaddr(sockaddr: *const sockaddr) -> Option<IpAddr> {
+    if sockaddr.is_null() {
+        return None;
+    }
+    SockAddr::new(sockaddr)?.as_ipaddr()
+}
+
+/// Extract a 6-byte hardware (MAC) address from a link-layer `sockaddr`, if it
+/// is one.
+///
+/// On Linux/Android the link-layer address is carried in a `sockaddr_ll`
+/// (`AF_PACKET`); on the BSDs, Apple platforms and illumos it is carried in a
+/// `sockaddr_dl` (`AF_LINK`). Returns `None` for non-link-layer addresses or
+/// for hardware addresses that are not 6 bytes long.
+#[cfg(not(windows))]
+#[allow(unsafe_code, clippy::cast_ptr_alignment, clippy::needless_return)]
+pub fn to_mac(sockaddr: *const sockaddr) -> Option<[u8; 6]> {
+    let sa = SockAddr::new(sockaddr)?;
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        if sa.sa_family() != libc::AF_PACKET as u32 {
+            return None;
+        }
+        let sll = unsafe { &*(sa.inner.as_ptr() as *const libc::sockaddr_ll) };
+        if sll.sll_halen != 6 {
+            return None;
+        }
+        let a = sll.sll_addr;
+        return Some([a[0], a[1], a[2], a[3], a[4], a[5]]);
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        if sa.sa_family() != libc::AF_LINK as u32 {
+            return None;
+        }
+        let sdl = unsafe { &*(sa.inner.as_ptr() as *const libc::sockaddr_dl) };
+        if sdl.sdl_alen != 6 {
+            return None;
+        }
+        // `sockaddr_dl` is a variable-length structure: the interface name
+        // (`sdl_nlen` bytes) is followed by the link-layer address
+        // (`sdl_alen` bytes) starting at `sdl_data`. `sdl_data` is only a
+        // fixed-size minimum work area in libc (e.g. `[c_char; 12]` on Apple),
+        // so a name of 6+ bytes (e.g. "bridge0") pushes the MAC past that
+        // array's compile-time bound. Read it via pointer arithmetic from the
+        // start of `sdl_data` instead of relying on `sdl_data.len()`.
+        let start = sdl.sdl_nlen as usize;
+        let sdl_ptr = sdl as *const libc::sockaddr_dl as *const u8;
+        let data_offset = unsafe {
+            std::ptr::addr_of!(sdl.sdl_data)
+                .cast::<u8>()
+                .offset_from(sdl_ptr)
+        } as usize;
+
+        // On the BSDs and Apple platforms the structure carries its own byte
+        // length in `sdl_len`; use it to bound the read. illumos/Solaris
+        // `sockaddr_dl` has no `sdl_len` field, so it is excluded here and
+        // relies on `getifaddrs` having populated `sdl_nlen + sdl_alen` bytes.
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "tvos",
+            target_os = "watchos",
+            target_os = "visionos",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "openbsd",
+            target_os = "dragonfly",
+            target_os = "sylixos",
+        ))]
+        {
+            if (sdl.sdl_len as usize) < data_offset + start + 6 {
+                return None;
+            }
+        }
+
+        let mut mac = [0u8; 6];
+        unsafe {
+            std::ptr::copy_nonoverlapping(sdl_ptr.add(data_offset + start), mac.as_mut_ptr(), 6);
+        }
+        return Some(mac);
+    }
+}
+
+// Wrapper around a sockaddr pointer. Guaranteed to not be null.
+struct SockAddr {
+    inner: NonNull<sockaddr>,
+}
+
+impl SockAddr {
+    #[allow(clippy::new_ret_no_self)]
+    fn new(sockaddr: *const sockaddr) -> Option<Self> {
+        NonNull::new(sockaddr as *mut _).map(|inner| Self { inner })
+    }
+
+    #[cfg(not(windows))]
+    fn as_ipaddr(&self) -> Option<IpAddr> {
+        match self.sockaddr_in() {
+            Some(SockAddrIn::In(sa)) => {
+                let b = sa.sin_addr.s_addr.to_ne_bytes();
+                Some(IpAddr::V4(Ipv4Addr::new(b[0], b[1], b[2], b[3])))
+            }
+            Some(SockAddrIn::In6(sa)) => {
+                // Ignore all fe80:: addresses as these are link locals
+                #[cfg(not(feature = "link-local"))]
+                if sa.sin6_addr.s6_addr[0] == 0xfe && sa.sin6_addr.s6_addr[1] == 0x80 {
+                    return None;
+                }
+                Some(IpAddr::V6(Ipv6Addr::from(sa.sin6_addr.s6_addr)))
+            }
+            None => None,
+        }
+    }
+
+    #[cfg(windows)]
+    fn as_ipaddr(&self) -> Option<IpAddr> {
+        match self.sockaddr_in() {
+            Some(SockAddrIn::In(sa)) => {
+                let s_addr = unsafe { sa.sin_addr.S_un.S_addr };
+                // Ignore all 169.254.x.x addresses as these are not active interfaces
+                #[cfg(not(feature = "link-local"))]
+                if s_addr & 65535 == 0xfea9 {
+                    return None;
+                }
+                let b = s_addr.to_ne_bytes();
+                Some(IpAddr::V4(Ipv4Addr::new(b[0], b[1], b[2], b[3])))
+            }
+            Some(SockAddrIn::In6(sa)) => {
+                let s6_addr = unsafe { sa.sin6_addr.u.Byte };
+                // Ignore all fe80:: addresses as these are link locals
+                #[cfg(not(feature = "link-local"))]
+                if s6_addr[0] == 0xfe && s6_addr[1] == 0x80 {
+                    return None;
+                }
+                Some(IpAddr::V6(Ipv6Addr::from(s6_addr.clone())))
+            }
+            None => None,
+        }
+    }
+
+    fn sockaddr_in(&self) -> Option<SockAddrIn> {
+        const AF_INET_U32: u32 = AF_INET as u32;
+        const AF_INET6_U32: u32 = AF_INET6 as u32;
+
+        match self.sa_family() {
+            AF_INET_U32 => Some(SockAddrIn::In(self.sa_in())),
+            AF_INET6_U32 => Some(SockAddrIn::In6(self.sa_in6())),
+            _ => None,
+        }
+    }
+
+    #[allow(unsafe_code)]
+    fn sa_family(&self) -> u32 {
+        unsafe { u32::from(self.inner.as_ref().sa_family) }
+    }
+
+    #[allow(unsafe_code)]
+    #[allow(clippy::cast_ptr_alignment)]
+    fn sa_in(&self) -> sockaddr_in {
+        unsafe { *(self.inner.as_ptr() as *const sockaddr_in) }
+    }
+
+    #[allow(unsafe_code)]
+    #[allow(clippy::cast_ptr_alignment)]
+    fn sa_in6(&self) -> sockaddr_in6 {
+        unsafe { *(self.inner.as_ptr() as *const sockaddr_in6) }
+    }
+}
+
+enum SockAddrIn {
+    In(sockaddr_in),
+    In6(sockaddr_in6),
+}

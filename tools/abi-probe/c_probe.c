@@ -39,6 +39,8 @@
 #include <stdint.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <net/if_dl.h>
+#include <netpacket/packet.h>
 #include <fnmatch.h>
 
 #define SZ_AL(name, ty) \
@@ -114,6 +116,8 @@ SZ_AL(sockaddr_in, struct sockaddr_in)
 SZ_AL(sockaddr_in6, struct sockaddr_in6)
 SZ_AL(sockaddr_un, struct sockaddr_un)
 SZ_AL(sockaddr_storage, struct sockaddr_storage)
+SZ_AL(sockaddr_dl, struct sockaddr_dl)
+SZ_AL(sockaddr_ll, struct sockaddr_ll)
 SZ_AL(addrinfo, struct addrinfo)
 SZ_AL(msghdr, struct msghdr)
 SZ_AL(cmsghdr, struct cmsghdr)
@@ -253,6 +257,22 @@ OFF(passwd, struct passwd, pw_dir)
 OFF(passwd, struct passwd, pw_shell)
 
 OFF(ifaddrs, struct ifaddrs, ifa_next)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_len)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_family)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_index)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_nlen)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_alen)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_data)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_rcf)
+OFF(sockaddr_dl, struct sockaddr_dl, sdl_route)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_len)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_family)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_protocol)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_ifindex)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_hatype)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_pkttype)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_halen)
+OFF(sockaddr_ll, struct sockaddr_ll, sll_addr)
 OFF(ifaddrs, struct ifaddrs, ifa_name)
 OFF(ifaddrs, struct ifaddrs, ifa_flags)
 OFF(ifaddrs, struct ifaddrs, ifa_addr)
@@ -492,6 +512,7 @@ VAL_I(MAP_SHARED, MAP_SHARED)
 VAL_I(MAP_PRIVATE, MAP_PRIVATE)
 VAL_I(MAP_FIXED, MAP_FIXED)
 VAL_I(MAP_ANONYMOUS, MAP_ANONYMOUS)
+VAL_I(MAP_NORESERVE, MAP_NORESERVE)
 VAL_I(MS_ASYNC, MS_ASYNC)
 VAL_I(MS_SYNC, MS_SYNC)
 VAL_I(MS_INVALIDATE, MS_INVALIDATE)

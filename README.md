@@ -52,7 +52,7 @@ python3 tools/check-repo.py
 
 - **带 `std` 的 `cdylib` 禁 `dlclose`**：`cdylib` 含 `std` 全局状态与模拟 TLS，可 `dlopen`/`dlsym`，进程运行期禁止调用 `dlclose`。
 - **`AF_UNIX` 行为差异**：SylixOS 下 `SO_RCVTIMEO`/`SO_SNDTIMEO`、`MSG_PEEK` 与 vectored I/O 语义与 Linux 不一致，业务代码应避免依赖这些边界行为。
-- **`VPROC_EXIT_FORCE=0` 线程收口**：默认模式下 `main` 返回时若有未退出的后台线程可能阻塞进程结束；先解析 CLI 参数，再构造并在退出前关闭异步运行时与工作线程。
+- **`VPROC_EXIT_FORCE=0` 线程收口**：默认模式下 `main` 返回时若有未退出的后台线程可能阻塞进程结束；先解析 CLI 参数，再构造并在退出前关闭异步运行时与工作线程。`VPROC_EXIT_FORCE` 是 TShell 变量而非进程环境变量；默认 `0` 下未接管的 `SIGTERM` 不强制终止后台工作线程（主线程会阻塞等待），多线程服务应显式处理 `SIGTERM`。
 - **无 `fork()` 与 `pre_exec`**：`fork()` 返回 `ENOSYS`；`std::process::Command` 基于 `posix_spawn` 实现，`CommandExt::pre_exec` 返回 `ErrorKind::Unsupported`。
 
 ## 许可证

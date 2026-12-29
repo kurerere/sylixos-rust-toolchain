@@ -10,3 +10,8 @@ tokio = { path = "./crates/tokio" }
 parking_lot_core = { path = "./crates/parking_lot_core" }
 num_cpus = { path = "./crates/num_cpus" }
 memmap2 = { path = "./crates/memmap2" }
+ring = { path = "./crates/ring" }
+if-addrs = { path = "./crates/if-addrs" }
+terminal_size = { path = "./crates/terminal_size" }
+walkdir = { path = "./crates/walkdir" }
+errno = { path = "./crates/errno" }
