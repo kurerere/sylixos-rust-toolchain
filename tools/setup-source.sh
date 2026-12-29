@@ -8,24 +8,66 @@ BASE_REVS_FILE="${PATCH_DIR}/BASE_REVS.txt"
 
 CHECK_ONLY=0
 WRITE_BOOTSTRAP=0
+FETCH=0
+FORCE=0
+DEST_DIR="${REPO_ROOT}/rust"
+RUST_URL_OVERRIDE=""
+BACKTRACE_URL_OVERRIDE=""
 
 usage() {
     cat <<'EOF'
 Usage: setup-source.sh [OPTIONS]
 
 Options:
-  --check-only        Verify patch metadata and local repo revisions/patch state without writing files
-  --write-bootstrap   Rewrite rust/bootstrap.toml even if it already exists
-  -h, --help          Show this help message
+  --fetch                  Fetch rust and backtrace repos at BASE_REVS commits when missing
+  --dest <dir>             Destination directory for rust source (default: <repo>/rust)
+  --rust-url <url>         Override rust_repo URL from BASE_REVS.txt
+  --backtrace-url <url>    Override backtrace_repo URL from BASE_REVS.txt
+  --force                  Remove and re-fetch existing --dest directory when used with --fetch
+  --check-only             Verify patch metadata and local repo state without writing files
+  --write-bootstrap        Rewrite <dest>/bootstrap.toml even if it already exists
+  -h, --help               Show this help message
 
 Environment:
-  RUSTC_BIN           Optional path to host rustc binary (defaults to rustc in PATH)
-  CARGO_BIN           Optional path to host cargo binary (defaults to cargo in PATH)
+  RUSTC_BIN                Optional path to host rustc binary (defaults to rustc in PATH)
+  CARGO_BIN                Optional path to host cargo binary (defaults to cargo in PATH)
 EOF
 }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --fetch)
+            FETCH=1
+            shift
+            ;;
+        --force)
+            FORCE=1
+            shift
+            ;;
+        --dest)
+            if [[ $# -lt 2 ]]; then
+                echo "error: --dest requires a directory argument" >&2
+                exit 1
+            fi
+            DEST_DIR="$2"
+            shift 2
+            ;;
+        --rust-url)
+            if [[ $# -lt 2 ]]; then
+                echo "error: --rust-url requires a URL argument" >&2
+                exit 1
+            fi
+            RUST_URL_OVERRIDE="$2"
+            shift 2
+            ;;
+        --backtrace-url)
+            if [[ $# -lt 2 ]]; then
+                echo "error: --backtrace-url requires a URL argument" >&2
+                exit 1
+            fi
+            BACKTRACE_URL_OVERRIDE="$2"
+            shift 2
+            ;;
         --check-only)
             CHECK_ONLY=1
             shift
@@ -46,6 +88,11 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ ! -f "${REPO_ROOT}/crates/libc/Cargo.toml" ]]; then
+    echo "error: missing crates/libc/Cargo.toml" >&2
+    exit 1
+fi
+
 if [[ ! -f "${BASE_REVS_FILE}" ]]; then
     echo "error: missing ${BASE_REVS_FILE}" >&2
     exit 1
@@ -62,15 +109,22 @@ read_rev() {
     echo "${val}"
 }
 
-LIBC_REV="$(read_rev libc_rev)"
+RUST_REPO="$(read_rev rust_repo)"
 RUST_REV="$(read_rev rust_rev)"
+BACKTRACE_REPO="$(read_rev backtrace_repo)"
 BACKTRACE_REV="$(read_rev backtrace_rev)"
 
-LIBC_PATCH="${PATCH_DIR}/libc.patch"
+if [[ -n "${RUST_URL_OVERRIDE}" ]]; then
+    RUST_REPO="${RUST_URL_OVERRIDE}"
+fi
+if [[ -n "${BACKTRACE_URL_OVERRIDE}" ]]; then
+    BACKTRACE_REPO="${BACKTRACE_URL_OVERRIDE}"
+fi
+
 RUST_PATCH="${PATCH_DIR}/rust.patch"
 BACKTRACE_PATCH="${PATCH_DIR}/backtrace.patch"
 
-for patch_file in "${LIBC_PATCH}" "${RUST_PATCH}" "${BACKTRACE_PATCH}"; do
+for patch_file in "${RUST_PATCH}" "${BACKTRACE_PATCH}"; do
     if [[ ! -s "${patch_file}" ]]; then
         echo "error: missing or empty patch file: ${patch_file}" >&2
         exit 1
@@ -112,6 +166,68 @@ resolve_host_tool() {
     fi
 
     echo "${resolved}"
+}
+
+fetch_repo_exact() {
+    local name="$1"
+    local target_dir="$2"
+    local url="$3"
+    local expected_rev="$4"
+
+    mkdir -p "${target_dir}"
+    git -C "${target_dir}" init -q
+
+    if ! git -C "${target_dir}" fetch -q --depth 1 "${url}" "${expected_rev}" 2>/dev/null; then
+        git -C "${target_dir}" fetch -q --depth 1 "${url}" HEAD
+    fi
+
+    local fetched_rev
+    fetched_rev="$(git -C "${target_dir}" rev-parse FETCH_HEAD)"
+    if [[ "${fetched_rev}" != "${expected_rev}" ]]; then
+        echo "error: ${name} fetched rev mismatch: expected ${expected_rev}, got ${fetched_rev}" >&2
+        exit 1
+    fi
+
+    git -C "${target_dir}" checkout -q --detach FETCH_HEAD
+    echo "fetched: ${name} (${fetched_rev}) -> ${target_dir}"
+}
+
+ensure_fetched() {
+    if [[ "${FETCH}" -ne 1 || "${CHECK_ONLY}" -eq 1 ]]; then
+        return 0
+    fi
+
+    if [[ -e "${DEST_DIR}" && "${FORCE}" -eq 1 ]]; then
+        rm -rf "${DEST_DIR}"
+    fi
+
+    if [[ ! -d "${DEST_DIR}" ]]; then
+        fetch_repo_exact "rust" "${DEST_DIR}" "${RUST_REPO}" "${RUST_REV}"
+    elif git -C "${DEST_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        echo "ok: rust repository already exists at ${DEST_DIR}"
+    elif [[ -n "$(ls -A "${DEST_DIR}" 2>/dev/null || true)" ]]; then
+        echo "error: ${DEST_DIR} exists and is not a git repository; pass --force to replace" >&2
+        exit 1
+    else
+        fetch_repo_exact "rust" "${DEST_DIR}" "${RUST_REPO}" "${RUST_REV}"
+    fi
+
+    local bt_dir="${DEST_DIR}/library/backtrace"
+    if [[ "${FORCE}" -eq 1 && -e "${bt_dir}" ]]; then
+        rm -rf "${bt_dir}"
+    fi
+
+    if [[ ! -d "${bt_dir}" ]] || ! git -C "${bt_dir}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        if [[ -d "${bt_dir}" && -n "$(ls -A "${bt_dir}" 2>/dev/null || true)" ]]; then
+            rm -rf "${bt_dir}"
+        fi
+        fetch_repo_exact "backtrace" "${bt_dir}" "${BACKTRACE_REPO}" "${BACKTRACE_REV}"
+    elif [[ "$(git -C "${bt_dir}" rev-parse --show-toplevel)" != "$(cd "${bt_dir}" && pwd -P)" ]]; then
+        rm -rf "${bt_dir}"
+        fetch_repo_exact "backtrace" "${bt_dir}" "${BACKTRACE_REPO}" "${BACKTRACE_REV}"
+    else
+        echo "ok: backtrace repository already exists at ${bt_dir}"
+    fi
 }
 
 check_and_apply_repo() {
@@ -160,16 +276,16 @@ check_and_apply_repo() {
     exit 1
 }
 
-check_and_apply_repo "libc" "${REPO_ROOT}/libc" "${LIBC_REV}" "${LIBC_PATCH}"
-check_and_apply_repo "rust" "${REPO_ROOT}/rust" "${RUST_REV}" "${RUST_PATCH}"
-check_and_apply_repo "backtrace" "${REPO_ROOT}/rust/library/backtrace" "${BACKTRACE_REV}" "${BACKTRACE_PATCH}"
+ensure_fetched
+check_and_apply_repo "rust" "${DEST_DIR}" "${RUST_REV}" "${RUST_PATCH}"
+check_and_apply_repo "backtrace" "${DEST_DIR}/library/backtrace" "${BACKTRACE_REV}" "${BACKTRACE_PATCH}"
 
 if [[ "${CHECK_ONLY}" -eq 1 ]]; then
     echo "source setup check PASSED"
     exit 0
 fi
 
-BOOTSTRAP_FILE="${REPO_ROOT}/rust/bootstrap.toml"
+BOOTSTRAP_FILE="${DEST_DIR}/bootstrap.toml"
 if [[ ! -f "${BOOTSTRAP_FILE}" || "${WRITE_BOOTSTRAP}" -eq 1 ]]; then
     HOST_RUSTC="$(resolve_host_tool RUSTC_BIN rustc)"
     HOST_CARGO="$(resolve_host_tool CARGO_BIN cargo)"

@@ -26,14 +26,22 @@ export SYLIXOS_BASE=/path/to/sylixos-base
 cargo +sylixos build --target aarch64-unknown-sylixos --release
 ```
 
-第三方生态 crate 尚未合入上游时，参考 `crates/patch-crates-io.toml` 添加 `[patch.crates-io]`（`aarch64-sylixos-elf-gcc` 不在默认位置时设置 `SYLIXOS_CC`）。
+包含 `libc` 在内的全部补丁 crate 均位于 `crates/`。外部项目可通过本地路径（见 `crates/patch-crates-io.toml`）或单一 Git 仓库 URL 直接在 `[patch.crates-io]` 引用（`aarch64-sylixos-elf-gcc` 不在默认位置时设置 `SYLIXOS_CC`）：
+
+```toml
+[patch.crates-io]
+libc = { git = "https://github.com/kurerere/sylixos-toolchain" }
+mio = { git = "https://github.com/kurerere/sylixos-toolchain" }
+tokio = { git = "https://github.com/kurerere/sylixos-toolchain" }
+```
 
 ## 源码复现与校验入口
 
-将 `libc/` 与 `rust/`（含 `rust/library/backtrace`）检出至 `patches/BASE_REVS.txt` 记录的基准 commit 后，按顺序执行（参数详见各自 `--help`）：
+`libc` 已内置于 `crates/libc/`。上游 `rust` 与 `rust/library/backtrace` 基准 commit 及补丁位于 `patches/`（参数详见各脚本 `--help`）：
 
 ```bash
-bash tools/setup-source.sh
+bash tools/setup-source.sh --fetch
+bash tools/export-patches.sh
 SYLIXOS_BASE=/path/to/sylixos-base bash tools/build-toolchain.sh
 SYLIXOS_BASE=/path/to/sylixos-base python3 tools/check-elf.py <elf>
 SYLIXOS_BASE=/path/to/sylixos-base python3 tools/abi-probe/run.py

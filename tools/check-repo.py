@@ -7,9 +7,9 @@ import sys
 import tokenize
 from pathlib import Path
 
-REQUIRED_BASE_REV_KEYS = ("libc_rev", "rust_rev", "backtrace_rev")
-REQUIRED_PATCH_FILES = ("libc.patch", "rust.patch", "backtrace.patch")
-SKIP_TOP_DIRS = {".git", "dist", "rust", "libc"}
+REQUIRED_BASE_REV_KEYS = ("rust_repo", "rust_rev", "backtrace_repo", "backtrace_rev")
+REQUIRED_PATCH_FILES = ("rust.patch", "backtrace.patch")
+SKIP_TOP_DIRS = {".git", "dist", "rust"}
 FORBIDDEN_FILE_NAMES = {".cargo-ok"}
 FORBIDDEN_SUFFIXES = {".pyc", ".pyo", ".orig", ".bak"}
 PERSONAL_PATH_RE = re.compile(r"/(?:home|Users)/[A-Za-z0-9._-]+")
@@ -41,12 +41,10 @@ def check_patch_manifest(root: Path, errors: list[str]) -> None:
         if not m:
             continue
         raw_path = m.group(1)
-        if raw_path == "./libc":
-            continue
         if not raw_path.startswith("./crates/"):
             errors.append(
                 f"crates/patch-crates-io.toml:{lineno}: unexpected patch path '{raw_path}'; "
-                "use './libc' or './crates/<dir>'"
+                "use './crates/<dir>'"
             )
             continue
         name = raw_path[len("./crates/"):].rstrip("/")
@@ -67,6 +65,11 @@ def check_patch_manifest(root: Path, errors: list[str]) -> None:
                 f"crates/{missing}: directory not registered in crates/patch-crates-io.toml; "
                 f"add an entry referencing './crates/{missing}'"
             )
+
+    if not (root / "crates" / "libc" / "Cargo.toml").is_file():
+        errors.append("missing crates/libc/Cargo.toml; keep patched libc inside crates/libc/")
+    if (root / "libc").exists():
+        errors.append("top-level libc/ directory is obsolete; use crates/libc/")
 
 
 def check_patches_metadata(root: Path, errors: list[str]) -> None:

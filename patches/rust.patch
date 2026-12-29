@@ -11,7 +11,7 @@ index b5fb50577..9defafe4d 100644
 +name = "libc"
 +version = "0.2.192"
 diff --git a/Cargo.toml b/Cargo.toml
-index 63d96ff2a..3adc9c643 100644
+index 63d96ff2a..9ba9bf564 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -85,5 +85,6 @@ codegen-units = 1
@@ -20,7 +20,7 @@ index 63d96ff2a..3adc9c643 100644
  # For git dependencies, also add your source to ALLOWED_SOURCES in src/tools/tidy/src/extdeps.rs.
 -#[patch.crates-io]
 +[patch.crates-io]
-+libc = { path = "../libc" }
++libc = { path = "../crates/libc" }
  
 diff --git a/compiler/rustc_codegen_ssa/src/back/link.rs b/compiler/rustc_codegen_ssa/src/back/link.rs
 index a9c9df94a..d2d605eff 100644
@@ -141,6 +141,53 @@ index 2d7cd049e..fa77ffdc9 100644
          TeeOs = "teeos",
          Trusty = "trusty",
          TvOs = "tvos",
+diff --git a/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
+new file mode 100644
+index 000000000..b02b46d8f
+--- /dev/null
++++ b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
+@@ -0,0 +1,41 @@
++use crate::spec::{
++    Arch, Cc, LinkSelfContainedDefault, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel,
++    RelroLevel, StackProbeType, Target, TargetMetadata, TargetOptions, TlsModel, cvs,
++};
++
++pub(crate) fn target() -> Target {
++    Target {
++        llvm_target: "aarch64-unknown-none".into(),
++        metadata: TargetMetadata {
++            description: Some("ARM64 SylixOS".into()),
++            tier: Some(3),
++            host_tools: Some(false),
++            std: Some(true),
++        },
++        pointer_width: 64,
++        data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32".into(),
++        arch: Arch::AArch64,
++        options: TargetOptions {
++            os: Os::Sylixos,
++            families: cvs!["unix"],
++            features: "+v8a,+reserve-x18,+strict-align".into(),
++            relocation_model: RelocModel::Pic,
++            position_independent_executables: false,
++            dynamic_linking: true,
++            linker_flavor: LinkerFlavor::Gnu(Cc::Yes, Lld::No),
++            linker: Some("aarch64-sylixos-rust-ld".into()),
++            no_default_libraries: false,
++            link_self_contained: LinkSelfContainedDefault::False,
++            relro_level: RelroLevel::None,
++            eh_frame_header: false,
++            has_rpath: false,
++            tls_model: TlsModel::Emulated,
++            has_thread_local: true,
++            panic_strategy: PanicStrategy::Abort,
++            default_uwtable: true,
++            stack_probes: StackProbeType::Inline,
++            max_atomic_width: Some(128),
++            ..Default::default()
++        },
++    }
++}
 diff --git a/library/Cargo.lock b/library/Cargo.lock
 index 98fa2c511..06d20e5f2 100644
 --- a/library/Cargo.lock
@@ -157,14 +204,14 @@ index 98fa2c511..06d20e5f2 100644
   "rustc-std-workspace-core",
  ]
 diff --git a/library/Cargo.toml b/library/Cargo.toml
-index 788c990c1..19eb873b3 100644
+index 788c990c1..a42883478 100644
 --- a/library/Cargo.toml
 +++ b/library/Cargo.toml
 @@ -88,3 +88,4 @@ rustc-std-workspace-std = { path = 'rustc-std-workspace-std' }
  
  # See comments in `library/windows-sys/Cargo.toml` for why this is patched
  windows-sys = { path = 'windows-sys' }
-+libc = { path = '../../libc' }
++libc = { path = '../../crates/libc' }
 diff --git a/library/core/src/ffi/primitives.rs b/library/core/src/ffi/primitives.rs
 index 11dad9a65..9a04fff3f 100644
 --- a/library/core/src/ffi/primitives.rs
@@ -236,6 +283,150 @@ index 8068f92bc..0d3af01e3 100644
  #[cfg(target_os = "trusty")]
  pub mod trusty;
  #[cfg(target_os = "uefi")]
+diff --git a/library/std/src/os/sylixos/fs.rs b/library/std/src/os/sylixos/fs.rs
+new file mode 100644
+index 000000000..9e294ac62
+--- /dev/null
++++ b/library/std/src/os/sylixos/fs.rs
+@@ -0,0 +1,92 @@
++#![stable(feature = "metadata_ext", since = "1.1.0")]
++
++use crate::fs::Metadata;
++use crate::sys::AsInner;
++
++#[stable(feature = "metadata_ext", since = "1.1.0")]
++pub trait MetadataExt {
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_dev(&self) -> u64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_ino(&self) -> u64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_mode(&self) -> u32;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_nlink(&self) -> u64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_uid(&self) -> u32;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_gid(&self) -> u32;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_rdev(&self) -> u64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_size(&self) -> u64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_atime(&self) -> i64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_atime_nsec(&self) -> i64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_mtime(&self) -> i64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_mtime_nsec(&self) -> i64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_ctime(&self) -> i64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_ctime_nsec(&self) -> i64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_blksize(&self) -> u64;
++    #[stable(feature = "metadata_ext2", since = "1.8.0")]
++    fn st_blocks(&self) -> u64;
++}
++
++#[stable(feature = "metadata_ext", since = "1.1.0")]
++impl MetadataExt for Metadata {
++    fn st_dev(&self) -> u64 {
++        self.as_inner().as_inner().st_dev as u64
++    }
++    fn st_ino(&self) -> u64 {
++        self.as_inner().as_inner().st_ino as u64
++    }
++    fn st_mode(&self) -> u32 {
++        self.as_inner().as_inner().st_mode as u32
++    }
++    fn st_nlink(&self) -> u64 {
++        self.as_inner().as_inner().st_nlink as u64
++    }
++    fn st_uid(&self) -> u32 {
++        self.as_inner().as_inner().st_uid as u32
++    }
++    fn st_gid(&self) -> u32 {
++        self.as_inner().as_inner().st_gid as u32
++    }
++    fn st_rdev(&self) -> u64 {
++        self.as_inner().as_inner().st_rdev as u64
++    }
++    fn st_size(&self) -> u64 {
++        self.as_inner().as_inner().st_size as u64
++    }
++    fn st_atime(&self) -> i64 {
++        self.as_inner().as_inner().st_atime as i64
++    }
++    fn st_atime_nsec(&self) -> i64 {
++        0
++    }
++    fn st_mtime(&self) -> i64 {
++        self.as_inner().as_inner().st_mtime as i64
++    }
++    fn st_mtime_nsec(&self) -> i64 {
++        0
++    }
++    fn st_ctime(&self) -> i64 {
++        self.as_inner().as_inner().st_ctime as i64
++    }
++    fn st_ctime_nsec(&self) -> i64 {
++        0
++    }
++    fn st_blksize(&self) -> u64 {
++        self.as_inner().as_inner().st_blksize as u64
++    }
++    fn st_blocks(&self) -> u64 {
++        self.as_inner().as_inner().st_blocks as u64
++    }
++}
+diff --git a/library/std/src/os/sylixos/mod.rs b/library/std/src/os/sylixos/mod.rs
+new file mode 100644
+index 000000000..27a773314
+--- /dev/null
++++ b/library/std/src/os/sylixos/mod.rs
+@@ -0,0 +1,5 @@
++#![forbid(unsafe_op_in_unsafe_fn)]
++#![stable(feature = "raw_ext", since = "1.1.0")]
++
++pub mod fs;
++pub(crate) mod raw;
+diff --git a/library/std/src/os/sylixos/raw.rs b/library/std/src/os/sylixos/raw.rs
+new file mode 100644
+index 000000000..7a553c100
+--- /dev/null
++++ b/library/std/src/os/sylixos/raw.rs
+@@ -0,0 +1,29 @@
++#![stable(feature = "raw_ext", since = "1.1.0")]
++#![deprecated(
++    since = "1.8.0",
++    note = "these type aliases are no longer supported by \
++            the standard library, the `libc` crate on \
++            crates.io should be used instead for the correct \
++            definitions"
++)]
++#![allow(deprecated)]
++
++#[stable(feature = "pthread_t", since = "1.8.0")]
++pub type pthread_t = libc::pthread_t;
++
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type blkcnt_t = libc::blkcnt_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type blksize_t = libc::blksize_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type dev_t = libc::dev_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type ino_t = libc::ino_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type mode_t = libc::mode_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type nlink_t = libc::nlink_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type off_t = libc::off_t;
++#[stable(feature = "raw_ext", since = "1.1.0")]
++pub type time_t = libc::time_t;
 diff --git a/library/std/src/os/unix/mod.rs b/library/std/src/os/unix/mod.rs
 index 436062cf0..3ee19e5fc 100644
 --- a/library/std/src/os/unix/mod.rs
@@ -914,490 +1105,6 @@ index f56163757..749b9e2bd 100644
      any(
          target_os = "espidf",
          target_os = "horizon",
-diff --git a/library/std/src/sys/random/mod.rs b/library/std/src/sys/random/mod.rs
-index bc3dd5017..4ec8157e6 100644
---- a/library/std/src/sys/random/mod.rs
-+++ b/library/std/src/sys/random/mod.rs
-@@ -69,6 +69,10 @@
-         mod solid;
-         pub use solid::fill_bytes;
-     }
-+    target_os = "sylixos" => {
-+        mod sylixos;
-+        pub use sylixos::fill_bytes;
-+    }
-     target_os = "teeos" => {
-         mod teeos;
-         pub use teeos::fill_bytes;
-diff --git a/library/std/src/sys/sync/condvar/mod.rs b/library/std/src/sys/sync/condvar/mod.rs
-index 615781ea9..e477ab518 100644
---- a/library/std/src/sys/sync/condvar/mod.rs
-+++ b/library/std/src/sys/sync/condvar/mod.rs
-@@ -6,6 +6,7 @@
-         target_os = "freebsd",
-         target_os = "openbsd",
-         target_os = "dragonfly",
-+        target_os = "sylixos",
-         target_os = "motor",
-         target_os = "fuchsia",
-         all(target_family = "wasm", target_feature = "atomics"),
-diff --git a/library/std/src/sys/sync/futex/mod.rs b/library/std/src/sys/sync/futex/mod.rs
-index 0edb46cc1..f0b3823a0 100644
---- a/library/std/src/sys/sync/futex/mod.rs
-+++ b/library/std/src/sys/sync/futex/mod.rs
-@@ -7,6 +7,7 @@
-         target_os = "openbsd",
-         target_os = "dragonfly",
-         target_os = "fuchsia",
-+        target_os = "sylixos",
-     ) => {
-         mod unix;
-         pub use unix::*;
-diff --git a/library/std/src/sys/sync/futex/unix.rs b/library/std/src/sys/sync/futex/unix.rs
-index 004d83230..c2f4f9859 100644
---- a/library/std/src/sys/sync/futex/unix.rs
-+++ b/library/std/src/sys/sync/futex/unix.rs
-@@ -272,3 +272,155 @@ pub fn futex_wake(futex: &Atomic<u32>) -> bool {
- pub fn futex_wake_all(futex: &Atomic<u32>) {
-     unsafe { crate::sys::pal::fuchsia::zx_futex_wake(futex, u32::MAX) };
- }
-+
-+#[cfg(target_os = "sylixos")]
-+fn vutex_tick_hz() -> u64 {
-+    use crate::sync::atomic::{AtomicU64, Ordering};
-+    static HZ: AtomicU64 = AtomicU64::new(0);
-+    let cached = HZ.load(Ordering::Relaxed);
-+    if cached != 0 {
-+        return cached;
-+    }
-+    let raw = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
-+    let hz = if raw > 0 { raw as u64 } else { 1000 };
-+    HZ.store(hz, Ordering::Relaxed);
-+    hz
-+}
-+
-+#[cfg(target_os = "sylixos")]
-+fn vutex_monotonic_ns() -> Option<u128> {
-+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
-+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) } == 0
-+        && ts.tv_sec >= 0
-+        && ts.tv_nsec >= 0
-+    {
-+        Some((ts.tv_sec as u128) * 1_000_000_000 + (ts.tv_nsec as u128))
-+    } else {
-+        None
-+    }
-+}
-+
-+#[cfg(target_os = "sylixos")]
-+pub fn futex_wait(futex: &Atomic<u32>, expected: u32, timeout: Option<Duration>) -> bool {
-+    use crate::sync::atomic::Ordering::Relaxed;
-+
-+    let ptr = futex as *const Atomic<u32> as *mut libc::c_int;
-+    if futex.load(Relaxed) != expected {
-+        return true;
-+    }
-+
-+    match timeout {
-+        None => loop {
-+            if futex.load(Relaxed) != expected {
-+                return true;
-+            }
-+            let r = unsafe {
-+                libc::API_VutexPendEx(
-+                    ptr,
-+                    libc::LW_OPTION_VUTEX_NOT_EQU,
-+                    expected as libc::c_int,
-+                    libc::LW_OPTION_WAIT_INFINITE,
-+                )
-+            };
-+            if r >= 0 {
-+                return true;
-+            }
-+            if crate::sys::io::errno() != libc::EINTR {
-+                return true;
-+            }
-+        },
-+        Some(d) if d.is_zero() => {
-+            let r = unsafe {
-+                libc::API_VutexPendEx(
-+                    ptr,
-+                    libc::LW_OPTION_VUTEX_NOT_EQU,
-+                    expected as libc::c_int,
-+                    libc::LW_OPTION_NOT_WAIT,
-+                )
-+            };
-+            !(r < 0 && crate::sys::io::errno() == libc::ERROR_THREAD_WAIT_TIMEOUT)
-+        }
-+        Some(d) => {
-+            let hz = vutex_tick_hz() as u128;
-+            let max_finite = (libc::c_ulong::MAX - 1) as u128;
-+            let start_ns = vutex_monotonic_ns();
-+            let deadline_ns = start_ns.map(|now| now.saturating_add(d.as_nanos()));
-+            let mut rem_ticks_fallback =
-+                d.as_nanos().saturating_mul(hz).div_ceil(1_000_000_000).saturating_add(1).max(1);
-+
-+            loop {
-+                if futex.load(Relaxed) != expected {
-+                    return true;
-+                }
-+
-+                let chunk = match deadline_ns.and_then(|dl| vutex_monotonic_ns().map(|now| (dl, now))) {
-+                    Some((dl, now)) => {
-+                        if now >= dl {
-+                            return false;
-+                        }
-+                        let rem_ns = dl - now;
-+                        let ticks =
-+                            rem_ns.saturating_mul(hz).div_ceil(1_000_000_000).saturating_add(1);
-+                        ticks.clamp(1, max_finite) as libc::c_ulong
-+                    }
-+                    None => {
-+                        if rem_ticks_fallback == 0 {
-+                            return false;
-+                        }
-+                        rem_ticks_fallback.clamp(1, max_finite) as libc::c_ulong
-+                    }
-+                };
-+
-+                let r = unsafe {
-+                    libc::API_VutexPendEx(
-+                        ptr,
-+                        libc::LW_OPTION_VUTEX_NOT_EQU,
-+                        expected as libc::c_int,
-+                        chunk,
-+                    )
-+                };
-+                if r >= 0 {
-+                    return true;
-+                }
-+                let err = crate::sys::io::errno();
-+                if err == libc::ERROR_THREAD_WAIT_TIMEOUT {
-+                    if let (Some(dl), Some(now)) = (deadline_ns, vutex_monotonic_ns()) {
-+                        if now >= dl {
-+                            return false;
-+                        }
-+                        continue;
-+                    }
-+                    rem_ticks_fallback = rem_ticks_fallback.saturating_sub(chunk as u128);
-+                    if rem_ticks_fallback == 0 {
-+                        return false;
-+                    }
-+                    continue;
-+                }
-+                if err == libc::EINTR {
-+                    continue;
-+                }
-+                return true;
-+            }
-+        }
-+    }
-+}
-+
-+#[cfg(target_os = "sylixos")]
-+pub fn futex_wake(futex: &Atomic<u32>) -> bool {
-+    let ptr = futex as *const Atomic<u32> as *mut libc::c_int;
-+    let flags = libc::LW_OPTION_VUTEX_FLAG_DONTSET
-+        | libc::LW_OPTION_VUTEX_FLAG_DEEPWAKE
-+        | libc::LW_OPTION_VUTEX_FLAG_WAKEALL;
-+    unsafe { libc::API_VutexPostEx(ptr, 0, flags) > 0 }
-+}
-+
-+#[cfg(target_os = "sylixos")]
-+pub fn futex_wake_all(futex: &Atomic<u32>) {
-+    let ptr = futex as *const Atomic<u32> as *mut libc::c_int;
-+    let flags = libc::LW_OPTION_VUTEX_FLAG_DONTSET
-+        | libc::LW_OPTION_VUTEX_FLAG_DEEPWAKE
-+        | libc::LW_OPTION_VUTEX_FLAG_WAKEALL;
-+    unsafe {
-+        libc::API_VutexPostEx(ptr, 0, flags);
-+    }
-+}
-diff --git a/library/std/src/sys/sync/mutex/mod.rs b/library/std/src/sys/sync/mutex/mod.rs
-index 895ab9c89..702a1b6cb 100644
---- a/library/std/src/sys/sync/mutex/mod.rs
-+++ b/library/std/src/sys/sync/mutex/mod.rs
-@@ -7,6 +7,7 @@
-         target_os = "openbsd",
-         target_os = "motor",
-         target_os = "dragonfly",
-+        target_os = "sylixos",
-         all(target_family = "wasm", target_feature = "atomics"),
-         target_os = "hermit",
-         all(target_os = "wasi", target_env = "p3"),
-diff --git a/library/std/src/sys/sync/once/mod.rs b/library/std/src/sys/sync/once/mod.rs
-index eee7edf85..527ae20b1 100644
---- a/library/std/src/sys/sync/once/mod.rs
-+++ b/library/std/src/sys/sync/once/mod.rs
-@@ -18,6 +18,7 @@
-         target_os = "openbsd",
-         target_os = "dragonfly",
-         target_os = "fuchsia",
-+        target_os = "sylixos",
-         target_os = "hermit",
-         all(target_os = "wasi", target_env = "p3"),
-     ) => {
-diff --git a/library/std/src/sys/sync/rwlock/mod.rs b/library/std/src/sys/sync/rwlock/mod.rs
-index 9991f290e..91f4f7303 100644
---- a/library/std/src/sys/sync/rwlock/mod.rs
-+++ b/library/std/src/sys/sync/rwlock/mod.rs
-@@ -7,6 +7,7 @@
-         target_os = "openbsd",
-         target_os = "dragonfly",
-         target_os = "fuchsia",
-+        target_os = "sylixos",
-         all(target_family = "wasm", target_feature = "atomics"),
-         target_os = "hermit",
-         target_os = "motor",
-diff --git a/library/std/src/sys/sync/thread_parking/mod.rs b/library/std/src/sys/sync/thread_parking/mod.rs
-index f1385ef7b..3f29d9bee 100644
---- a/library/std/src/sys/sync/thread_parking/mod.rs
-+++ b/library/std/src/sys/sync/thread_parking/mod.rs
-@@ -8,6 +8,7 @@
-         target_os = "openbsd",
-         target_os = "dragonfly",
-         target_os = "fuchsia",
-+        target_os = "sylixos",
-         target_os = "motor",
-         target_os = "hermit",
-         all(target_os = "wasi", target_env = "p3"),
-diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
-index b7908dea2..6f21d00e2 100644
---- a/library/std/src/sys/thread/unix.rs
-+++ b/library/std/src/sys/thread/unix.rs
-@@ -166,6 +166,7 @@ pub fn available_parallelism() -> io::Result<NonZero<usize>> {
-             target_os = "cygwin",
-             target_os = "redox",
-             target_os = "wasi",
-+            target_os = "sylixos",
-         ) => {
-             #[allow(unused_assignments)]
-             #[allow(unused_mut)]
-@@ -415,6 +416,7 @@ pub fn current_os_id() -> Option<u64> {
-     target_os = "cygwin",
-     target_vendor = "apple",
-     target_os = "netbsd",
-+    target_os = "sylixos",
- ))]
- fn truncate_cstr<const MAX_WITH_NUL: usize>(cstr: &CStr) -> [libc::c_char; MAX_WITH_NUL] {
-     let mut result = [0; MAX_WITH_NUL];
-@@ -549,6 +551,13 @@ pub fn set_name(name: &CStr) {
-     debug_assert_eq!(res, libc::OK);
- }
- 
-+#[cfg(target_os = "sylixos")]
-+pub fn set_name(name: &CStr) {
-+    let name = truncate_cstr::<32>(name);
-+    let res = unsafe { libc::pthread_setname_np(libc::pthread_self(), name.as_ptr()) };
-+    debug_assert_eq!(res, 0);
-+}
-+
- #[cfg(not(target_os = "espidf"))]
- pub fn sleep(dur: Duration) {
-     cfg_select! {
-diff --git a/src/librustdoc/clean/cfg.rs b/src/librustdoc/clean/cfg.rs
-index db63dbaa2..15ff2320a 100644
---- a/src/librustdoc/clean/cfg.rs
-+++ b/src/librustdoc/clean/cfg.rs
-@@ -694,6 +694,7 @@ fn human_readable_target_os(os: Symbol) -> Option<&'static str> {
-         Rtems => "RTEMS OS",
-         Solaris => "Solaris",
-         SolidAsp3 => "SOLID ASP3",
-+        Sylixos => "SylixOS",
-         TeeOs => "TEEOS",
-         Trusty => "Trusty",
-         TvOs => "tvOS",
-diff --git a/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
-new file mode 100644
-index 000000000..b02b46d8f
---- /dev/null
-+++ b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
-@@ -0,0 +1,41 @@
-+use crate::spec::{
-+    Arch, Cc, LinkSelfContainedDefault, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel,
-+    RelroLevel, StackProbeType, Target, TargetMetadata, TargetOptions, TlsModel, cvs,
-+};
-+
-+pub(crate) fn target() -> Target {
-+    Target {
-+        llvm_target: "aarch64-unknown-none".into(),
-+        metadata: TargetMetadata {
-+            description: Some("ARM64 SylixOS".into()),
-+            tier: Some(3),
-+            host_tools: Some(false),
-+            std: Some(true),
-+        },
-+        pointer_width: 64,
-+        data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32".into(),
-+        arch: Arch::AArch64,
-+        options: TargetOptions {
-+            os: Os::Sylixos,
-+            families: cvs!["unix"],
-+            features: "+v8a,+reserve-x18,+strict-align".into(),
-+            relocation_model: RelocModel::Pic,
-+            position_independent_executables: false,
-+            dynamic_linking: true,
-+            linker_flavor: LinkerFlavor::Gnu(Cc::Yes, Lld::No),
-+            linker: Some("aarch64-sylixos-rust-ld".into()),
-+            no_default_libraries: false,
-+            link_self_contained: LinkSelfContainedDefault::False,
-+            relro_level: RelroLevel::None,
-+            eh_frame_header: false,
-+            has_rpath: false,
-+            tls_model: TlsModel::Emulated,
-+            has_thread_local: true,
-+            panic_strategy: PanicStrategy::Abort,
-+            default_uwtable: true,
-+            stack_probes: StackProbeType::Inline,
-+            max_atomic_width: Some(128),
-+            ..Default::default()
-+        },
-+    }
-+}
-diff --git a/library/std/src/os/sylixos/fs.rs b/library/std/src/os/sylixos/fs.rs
-new file mode 100644
-index 000000000..9e294ac62
---- /dev/null
-+++ b/library/std/src/os/sylixos/fs.rs
-@@ -0,0 +1,92 @@
-+#![stable(feature = "metadata_ext", since = "1.1.0")]
-+
-+use crate::fs::Metadata;
-+use crate::sys::AsInner;
-+
-+#[stable(feature = "metadata_ext", since = "1.1.0")]
-+pub trait MetadataExt {
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_dev(&self) -> u64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_ino(&self) -> u64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_mode(&self) -> u32;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_nlink(&self) -> u64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_uid(&self) -> u32;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_gid(&self) -> u32;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_rdev(&self) -> u64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_size(&self) -> u64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_atime(&self) -> i64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_atime_nsec(&self) -> i64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_mtime(&self) -> i64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_mtime_nsec(&self) -> i64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_ctime(&self) -> i64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_ctime_nsec(&self) -> i64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_blksize(&self) -> u64;
-+    #[stable(feature = "metadata_ext2", since = "1.8.0")]
-+    fn st_blocks(&self) -> u64;
-+}
-+
-+#[stable(feature = "metadata_ext", since = "1.1.0")]
-+impl MetadataExt for Metadata {
-+    fn st_dev(&self) -> u64 {
-+        self.as_inner().as_inner().st_dev as u64
-+    }
-+    fn st_ino(&self) -> u64 {
-+        self.as_inner().as_inner().st_ino as u64
-+    }
-+    fn st_mode(&self) -> u32 {
-+        self.as_inner().as_inner().st_mode as u32
-+    }
-+    fn st_nlink(&self) -> u64 {
-+        self.as_inner().as_inner().st_nlink as u64
-+    }
-+    fn st_uid(&self) -> u32 {
-+        self.as_inner().as_inner().st_uid as u32
-+    }
-+    fn st_gid(&self) -> u32 {
-+        self.as_inner().as_inner().st_gid as u32
-+    }
-+    fn st_rdev(&self) -> u64 {
-+        self.as_inner().as_inner().st_rdev as u64
-+    }
-+    fn st_size(&self) -> u64 {
-+        self.as_inner().as_inner().st_size as u64
-+    }
-+    fn st_atime(&self) -> i64 {
-+        self.as_inner().as_inner().st_atime as i64
-+    }
-+    fn st_atime_nsec(&self) -> i64 {
-+        0
-+    }
-+    fn st_mtime(&self) -> i64 {
-+        self.as_inner().as_inner().st_mtime as i64
-+    }
-+    fn st_mtime_nsec(&self) -> i64 {
-+        0
-+    }
-+    fn st_ctime(&self) -> i64 {
-+        self.as_inner().as_inner().st_ctime as i64
-+    }
-+    fn st_ctime_nsec(&self) -> i64 {
-+        0
-+    }
-+    fn st_blksize(&self) -> u64 {
-+        self.as_inner().as_inner().st_blksize as u64
-+    }
-+    fn st_blocks(&self) -> u64 {
-+        self.as_inner().as_inner().st_blocks as u64
-+    }
-+}
-diff --git a/library/std/src/os/sylixos/mod.rs b/library/std/src/os/sylixos/mod.rs
-new file mode 100644
-index 000000000..27a773314
---- /dev/null
-+++ b/library/std/src/os/sylixos/mod.rs
-@@ -0,0 +1,5 @@
-+#![forbid(unsafe_op_in_unsafe_fn)]
-+#![stable(feature = "raw_ext", since = "1.1.0")]
-+
-+pub mod fs;
-+pub(crate) mod raw;
-diff --git a/library/std/src/os/sylixos/raw.rs b/library/std/src/os/sylixos/raw.rs
-new file mode 100644
-index 000000000..7a553c100
---- /dev/null
-+++ b/library/std/src/os/sylixos/raw.rs
-@@ -0,0 +1,29 @@
-+#![stable(feature = "raw_ext", since = "1.1.0")]
-+#![deprecated(
-+    since = "1.8.0",
-+    note = "these type aliases are no longer supported by \
-+            the standard library, the `libc` crate on \
-+            crates.io should be used instead for the correct \
-+            definitions"
-+)]
-+#![allow(deprecated)]
-+
-+#[stable(feature = "pthread_t", since = "1.8.0")]
-+pub type pthread_t = libc::pthread_t;
-+
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type blkcnt_t = libc::blkcnt_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type blksize_t = libc::blksize_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type dev_t = libc::dev_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type ino_t = libc::ino_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type mode_t = libc::mode_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type nlink_t = libc::nlink_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type off_t = libc::off_t;
-+#[stable(feature = "raw_ext", since = "1.1.0")]
-+pub type time_t = libc::time_t;
 diff --git a/library/std/src/sys/process/unix/sylixos.rs b/library/std/src/sys/process/unix/sylixos.rs
 new file mode 100644
 index 000000000..0eb622440
@@ -1831,6 +1538,21 @@ index 000000000..0eb622440
 +        ExitStatus(self.0.into()).code().map(|st| st.try_into().unwrap())
 +    }
 +}
+diff --git a/library/std/src/sys/random/mod.rs b/library/std/src/sys/random/mod.rs
+index bc3dd5017..4ec8157e6 100644
+--- a/library/std/src/sys/random/mod.rs
++++ b/library/std/src/sys/random/mod.rs
+@@ -69,6 +69,10 @@
+         mod solid;
+         pub use solid::fill_bytes;
+     }
++    target_os = "sylixos" => {
++        mod sylixos;
++        pub use sylixos::fill_bytes;
++    }
+     target_os = "teeos" => {
+         mod teeos;
+         pub use teeos::fill_bytes;
 diff --git a/library/std/src/sys/random/sylixos.rs b/library/std/src/sys/random/sylixos.rs
 new file mode 100644
 index 000000000..1105c3061
@@ -1918,3 +1640,281 @@ index 000000000..1105c3061
 +    RANDOM_STATE.store(STATE_URANDOM, Ordering::Relaxed);
 +    fill_via_urandom(bytes);
 +}
+diff --git a/library/std/src/sys/sync/condvar/mod.rs b/library/std/src/sys/sync/condvar/mod.rs
+index 615781ea9..e477ab518 100644
+--- a/library/std/src/sys/sync/condvar/mod.rs
++++ b/library/std/src/sys/sync/condvar/mod.rs
+@@ -6,6 +6,7 @@
+         target_os = "freebsd",
+         target_os = "openbsd",
+         target_os = "dragonfly",
++        target_os = "sylixos",
+         target_os = "motor",
+         target_os = "fuchsia",
+         all(target_family = "wasm", target_feature = "atomics"),
+diff --git a/library/std/src/sys/sync/futex/mod.rs b/library/std/src/sys/sync/futex/mod.rs
+index 0edb46cc1..f0b3823a0 100644
+--- a/library/std/src/sys/sync/futex/mod.rs
++++ b/library/std/src/sys/sync/futex/mod.rs
+@@ -7,6 +7,7 @@
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "fuchsia",
++        target_os = "sylixos",
+     ) => {
+         mod unix;
+         pub use unix::*;
+diff --git a/library/std/src/sys/sync/futex/unix.rs b/library/std/src/sys/sync/futex/unix.rs
+index 004d83230..c2f4f9859 100644
+--- a/library/std/src/sys/sync/futex/unix.rs
++++ b/library/std/src/sys/sync/futex/unix.rs
+@@ -272,3 +272,155 @@ pub fn futex_wake(futex: &Atomic<u32>) -> bool {
+ pub fn futex_wake_all(futex: &Atomic<u32>) {
+     unsafe { crate::sys::pal::fuchsia::zx_futex_wake(futex, u32::MAX) };
+ }
++
++#[cfg(target_os = "sylixos")]
++fn vutex_tick_hz() -> u64 {
++    use crate::sync::atomic::{AtomicU64, Ordering};
++    static HZ: AtomicU64 = AtomicU64::new(0);
++    let cached = HZ.load(Ordering::Relaxed);
++    if cached != 0 {
++        return cached;
++    }
++    let raw = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
++    let hz = if raw > 0 { raw as u64 } else { 1000 };
++    HZ.store(hz, Ordering::Relaxed);
++    hz
++}
++
++#[cfg(target_os = "sylixos")]
++fn vutex_monotonic_ns() -> Option<u128> {
++    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
++    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) } == 0
++        && ts.tv_sec >= 0
++        && ts.tv_nsec >= 0
++    {
++        Some((ts.tv_sec as u128) * 1_000_000_000 + (ts.tv_nsec as u128))
++    } else {
++        None
++    }
++}
++
++#[cfg(target_os = "sylixos")]
++pub fn futex_wait(futex: &Atomic<u32>, expected: u32, timeout: Option<Duration>) -> bool {
++    use crate::sync::atomic::Ordering::Relaxed;
++
++    let ptr = futex as *const Atomic<u32> as *mut libc::c_int;
++    if futex.load(Relaxed) != expected {
++        return true;
++    }
++
++    match timeout {
++        None => loop {
++            if futex.load(Relaxed) != expected {
++                return true;
++            }
++            let r = unsafe {
++                libc::API_VutexPendEx(
++                    ptr,
++                    libc::LW_OPTION_VUTEX_NOT_EQU,
++                    expected as libc::c_int,
++                    libc::LW_OPTION_WAIT_INFINITE,
++                )
++            };
++            if r >= 0 {
++                return true;
++            }
++            if crate::sys::io::errno() != libc::EINTR {
++                return true;
++            }
++        },
++        Some(d) if d.is_zero() => {
++            let r = unsafe {
++                libc::API_VutexPendEx(
++                    ptr,
++                    libc::LW_OPTION_VUTEX_NOT_EQU,
++                    expected as libc::c_int,
++                    libc::LW_OPTION_NOT_WAIT,
++                )
++            };
++            !(r < 0 && crate::sys::io::errno() == libc::ERROR_THREAD_WAIT_TIMEOUT)
++        }
++        Some(d) => {
++            let hz = vutex_tick_hz() as u128;
++            let max_finite = (libc::c_ulong::MAX - 1) as u128;
++            let start_ns = vutex_monotonic_ns();
++            let deadline_ns = start_ns.map(|now| now.saturating_add(d.as_nanos()));
++            let mut rem_ticks_fallback =
++                d.as_nanos().saturating_mul(hz).div_ceil(1_000_000_000).saturating_add(1).max(1);
++
++            loop {
++                if futex.load(Relaxed) != expected {
++                    return true;
++                }
++
++                let chunk = match deadline_ns.and_then(|dl| vutex_monotonic_ns().map(|now| (dl, now))) {
++                    Some((dl, now)) => {
++                        if now >= dl {
++                            return false;
++                        }
++                        let rem_ns = dl - now;
++                        let ticks =
++                            rem_ns.saturating_mul(hz).div_ceil(1_000_000_000).saturating_add(1);
++                        ticks.clamp(1, max_finite) as libc::c_ulong
++                    }
++                    None => {
++                        if rem_ticks_fallback == 0 {
++                            return false;
++                        }
++                        rem_ticks_fallback.clamp(1, max_finite) as libc::c_ulong
++                    }
++                };
++
++                let r = unsafe {
++                    libc::API_VutexPendEx(
++                        ptr,
++                        libc::LW_OPTION_VUTEX_NOT_EQU,
++                        expected as libc::c_int,
++                        chunk,
++                    )
++                };
++                if r >= 0 {
++                    return true;
++                }
++                let err = crate::sys::io::errno();
++                if err == libc::ERROR_THREAD_WAIT_TIMEOUT {
++                    if let (Some(dl), Some(now)) = (deadline_ns, vutex_monotonic_ns()) {
++                        if now >= dl {
++                            return false;
++                        }
++                        continue;
++                    }
++                    rem_ticks_fallback = rem_ticks_fallback.saturating_sub(chunk as u128);
++                    if rem_ticks_fallback == 0 {
++                        return false;
++                    }
++                    continue;
++                }
++                if err == libc::EINTR {
++                    continue;
++                }
++                return true;
++            }
++        }
++    }
++}
++
++#[cfg(target_os = "sylixos")]
++pub fn futex_wake(futex: &Atomic<u32>) -> bool {
++    let ptr = futex as *const Atomic<u32> as *mut libc::c_int;
++    let flags = libc::LW_OPTION_VUTEX_FLAG_DONTSET
++        | libc::LW_OPTION_VUTEX_FLAG_DEEPWAKE
++        | libc::LW_OPTION_VUTEX_FLAG_WAKEALL;
++    unsafe { libc::API_VutexPostEx(ptr, 0, flags) > 0 }
++}
++
++#[cfg(target_os = "sylixos")]
++pub fn futex_wake_all(futex: &Atomic<u32>) {
++    let ptr = futex as *const Atomic<u32> as *mut libc::c_int;
++    let flags = libc::LW_OPTION_VUTEX_FLAG_DONTSET
++        | libc::LW_OPTION_VUTEX_FLAG_DEEPWAKE
++        | libc::LW_OPTION_VUTEX_FLAG_WAKEALL;
++    unsafe {
++        libc::API_VutexPostEx(ptr, 0, flags);
++    }
++}
+diff --git a/library/std/src/sys/sync/mutex/mod.rs b/library/std/src/sys/sync/mutex/mod.rs
+index 895ab9c89..702a1b6cb 100644
+--- a/library/std/src/sys/sync/mutex/mod.rs
++++ b/library/std/src/sys/sync/mutex/mod.rs
+@@ -7,6 +7,7 @@
+         target_os = "openbsd",
+         target_os = "motor",
+         target_os = "dragonfly",
++        target_os = "sylixos",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+         all(target_os = "wasi", target_env = "p3"),
+diff --git a/library/std/src/sys/sync/once/mod.rs b/library/std/src/sys/sync/once/mod.rs
+index eee7edf85..527ae20b1 100644
+--- a/library/std/src/sys/sync/once/mod.rs
++++ b/library/std/src/sys/sync/once/mod.rs
+@@ -18,6 +18,7 @@
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "fuchsia",
++        target_os = "sylixos",
+         target_os = "hermit",
+         all(target_os = "wasi", target_env = "p3"),
+     ) => {
+diff --git a/library/std/src/sys/sync/rwlock/mod.rs b/library/std/src/sys/sync/rwlock/mod.rs
+index 9991f290e..91f4f7303 100644
+--- a/library/std/src/sys/sync/rwlock/mod.rs
++++ b/library/std/src/sys/sync/rwlock/mod.rs
+@@ -7,6 +7,7 @@
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "fuchsia",
++        target_os = "sylixos",
+         all(target_family = "wasm", target_feature = "atomics"),
+         target_os = "hermit",
+         target_os = "motor",
+diff --git a/library/std/src/sys/sync/thread_parking/mod.rs b/library/std/src/sys/sync/thread_parking/mod.rs
+index f1385ef7b..3f29d9bee 100644
+--- a/library/std/src/sys/sync/thread_parking/mod.rs
++++ b/library/std/src/sys/sync/thread_parking/mod.rs
+@@ -8,6 +8,7 @@
+         target_os = "openbsd",
+         target_os = "dragonfly",
+         target_os = "fuchsia",
++        target_os = "sylixos",
+         target_os = "motor",
+         target_os = "hermit",
+         all(target_os = "wasi", target_env = "p3"),
+diff --git a/library/std/src/sys/thread/unix.rs b/library/std/src/sys/thread/unix.rs
+index b7908dea2..6f21d00e2 100644
+--- a/library/std/src/sys/thread/unix.rs
++++ b/library/std/src/sys/thread/unix.rs
+@@ -166,6 +166,7 @@ pub fn available_parallelism() -> io::Result<NonZero<usize>> {
+             target_os = "cygwin",
+             target_os = "redox",
+             target_os = "wasi",
++            target_os = "sylixos",
+         ) => {
+             #[allow(unused_assignments)]
+             #[allow(unused_mut)]
+@@ -415,6 +416,7 @@ pub fn current_os_id() -> Option<u64> {
+     target_os = "cygwin",
+     target_vendor = "apple",
+     target_os = "netbsd",
++    target_os = "sylixos",
+ ))]
+ fn truncate_cstr<const MAX_WITH_NUL: usize>(cstr: &CStr) -> [libc::c_char; MAX_WITH_NUL] {
+     let mut result = [0; MAX_WITH_NUL];
+@@ -549,6 +551,13 @@ pub fn set_name(name: &CStr) {
+     debug_assert_eq!(res, libc::OK);
+ }
+ 
++#[cfg(target_os = "sylixos")]
++pub fn set_name(name: &CStr) {
++    let name = truncate_cstr::<32>(name);
++    let res = unsafe { libc::pthread_setname_np(libc::pthread_self(), name.as_ptr()) };
++    debug_assert_eq!(res, 0);
++}
++
+ #[cfg(not(target_os = "espidf"))]
+ pub fn sleep(dur: Duration) {
+     cfg_select! {
+diff --git a/src/librustdoc/clean/cfg.rs b/src/librustdoc/clean/cfg.rs
+index db63dbaa2..15ff2320a 100644
+--- a/src/librustdoc/clean/cfg.rs
++++ b/src/librustdoc/clean/cfg.rs
+@@ -694,6 +694,7 @@ fn human_readable_target_os(os: Symbol) -> Option<&'static str> {
+         Rtems => "RTEMS OS",
+         Solaris => "Solaris",
+         SolidAsp3 => "SOLID ASP3",
++        Sylixos => "SylixOS",
+         TeeOs => "TEEOS",
+         Trusty => "Trusty",
+         TvOs => "tvOS",

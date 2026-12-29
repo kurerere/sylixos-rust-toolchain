@@ -1,5 +1,5 @@
 [patch.crates-io]
-libc = { path = "./libc" }
+libc = { path = "./crates/libc" }
 cc = { path = "./crates/cc" }
 getrandom_02 = { package = "getrandom", path = "./crates/getrandom-0.2" }
 getrandom_03 = { package = "getrandom", path = "./crates/getrandom-0.3" }

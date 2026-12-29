@@ -1,6 +1,5 @@
 dist/
 rust/
-libc/
 **/target/
 **/__pycache__/
 *.pyc
