@@ -55,6 +55,9 @@ cfg_if::cfg_if! {
     } else if #[cfg(all(all(target_arch = "aarch64", target_endian = "little"), target_os = "windows"))] {
         mod windows;
         use windows as detect;
+    } else if #[cfg(all(all(target_arch = "aarch64", target_endian = "little"), target_os = "sylixos"))] {
+        mod sylixos;
+        use sylixos as detect;
     } else {
         mod detect {
             pub const FORCE_DYNAMIC_DETECTION: u32 = 0;
