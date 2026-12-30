@@ -1465,8 +1465,8 @@ def check_dist_sync(
         skipped.append(f"dist std sync ({SRC_STD_REL.as_posix()} not present)")
 
 
-def check_leftovers(root: Path, errors: list[str]) -> None:
-    tracked_crate_locks: set[str] = set()
+def check_leftovers(root: Path, errors: list[str], skipped: list[str]) -> None:
+    tracked_crate_locks: set[str] | None = None
     if is_git_worktree(root):
         try:
             res = subprocess.run(
@@ -1481,7 +1481,9 @@ def check_leftovers(root: Path, errors: list[str]) -> None:
                 if raw
             }
         except (OSError, subprocess.SubprocessError):
-            tracked_crate_locks = set()
+            tracked_crate_locks = None
+    if tracked_crate_locks is None:
+        skipped.append("untracked crate Cargo.lock check (not a git worktree)")
 
     for dirpath, dirnames, filenames in os.walk(root):
         cur = Path(dirpath)
@@ -1520,11 +1522,12 @@ def check_leftovers(root: Path, errors: list[str]) -> None:
                     f"{rel_str(root, fpath)}: forbidden leftover artifact; remove it"
                 )
             elif fname == "Cargo.lock" and len(parts) == 2 and parts[0] == "crates":
-                rel_posix = (rel / fname).as_posix()
-                if rel_posix not in tracked_crate_locks:
-                    errors.append(
-                        f"{rel_str(root, fpath)}: forbidden leftover untracked crate Cargo.lock; remove it"
-                    )
+                if tracked_crate_locks is not None:
+                    rel_posix = (rel / fname).as_posix()
+                    if rel_posix not in tracked_crate_locks:
+                        errors.append(
+                            f"{rel_str(root, fpath)}: forbidden leftover untracked crate Cargo.lock; remove it"
+                        )
 
 
 def main() -> int:
@@ -1580,7 +1583,7 @@ def main() -> int:
         skipped.append("host default rustc unexpected_cfgs check (--skip-host-check)")
     else:
         check_host_unexpected_cfgs(root, errors)
-    check_leftovers(root, errors)
+    check_leftovers(root, errors, skipped)
 
     for s in skipped:
         print(f"SKIPPED: {s}")
