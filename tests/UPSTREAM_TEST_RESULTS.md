@@ -1,6 +1,6 @@
 # 上游官方测试套件双板实测归档
 
-本文档记录 `aarch64-unknown-sylixos` 工具链在 5 大上游测试套（共 200 个 ELF 测试二进制）上的双板实测基线、本轮根因修复与 FAIL -> PASS 回归结果，以及按三类归因整理的预期失败清单。
+本文档记录 `aarch64-unknown-sylixos` 工具链在 5 大上游测试套（共 200 个 ELF 测试二进制）上的双板实测基线、本轮根因修复与 FAIL -> PASS 回归结果、按三类归因整理的预期失败清单，以及第 3 阶段生态补丁与真实 CLI 应用（`fd`、`xh`）的双板端到端验收记录。
 
 ## 验证环境与基线约束
 
@@ -8,8 +8,8 @@
   - **RK3568J（SylixOS 3.9.1 LTS）**：4 核 ARM64，对应 `ecs365` 符号基线。
   - **RK3588（SylixOS 3.9.0 ECS）**：8 核 ARM64，对应 `ecs390` 符号基线。
 - 静态与离线校验：
-  - 全部 200 个测试 ELF 启用 `-Zpanic_abort_tests` 交叉编译，并通过 `tools/check-elf.py` 双基线交集符号检查（8,647 符号）。
-  - `crates/libc` 通过 `tools/abi-probe/run.py` 四维全量离线校验（1,349/1,349 公开 API 审计覆盖，布局、签名、动态符号错误均为 0）。
+  - 全部 200 个第 1~2 阶段测试 ELF（启用 `-Zpanic_abort_tests`）及第 3 阶段生态测试与应用 ELF 均通过 `tools/check-elf.py` 双基线交集符号检查（`libvpmpdm.so` + `libcextern.so`，8,647 符号）。
+  - `crates/libc` 通过 `tools/abi-probe/run.py` 四维全量离线校验：第 1~2 阶段覆盖 1,349/1,349 公开 API，第 3 阶段双基线增补后升级至 **1,539/1,539（100.0%）**，双基线布局、签名、动态符号错误均为 0，零新增豁免。
 - 板端执行约定：使用 `tools/sylixos-test-runner.py` 配合 `--test-threads=1` 在目标默认 `VPROC_EXIT_FORCE=0` 下串行运行；`ring` 缺失的 58 份上游 0.17.14 `.txt` 测试向量与 `parking_lot 0.12.5` 测试源码通过外部缓存叠加构建，不污染仓库。
 - `ring` ARM64 硬件密码特征实测：双板执行 `mrs id_aa64isar0_el1` 均返回 `0x0000100010211120`、零 `SIGILL`，硬件 AES/PMULL/SHA2 指令启用（AES-128-GCM 925 / 941 MiB/s，SHA-256 761 / 780 MiB/s）。
 
@@ -110,3 +110,55 @@
 - **debug 模式高负载耗时超过单步默认超时**：
   - RK3588（3.9.0 ECS）：`coretests` 7 项（`slice::select_nth_unstable` 与 6 项 `slice::split_off_*max_range*` 超 45s）、`alloctests` 1 项（`vec::test_drain_max_vec_size` 超 45s）。
   - RK3568J（3.9.1 LTS，4 核）：`std::fs::tests::{read_large_dir,concurrent_recursive_mkdir}`（2 项，3.9.0 8 核通过；`read_large_dir` 建 32,768 文件撞 ramfs 链表判重）、`tokio::io_read_to_end::read_to_end_doesnt_grow_with_capacity`（1 项，3.9.0 8 核通过）、`tokio::rt_threaded::many_multishot_futures`（1 项，50 万异步任务级联，3.9.0 8 核通过）。
+
+## 第 3 阶段：生态补丁与真实 CLI 应用双板验收
+
+本阶段在不改动上游只读 SylixOS Base 且严守双基线交集的前提下，新增 9 个生态补丁 crate（`rustix` 1.1.7、`nix-0.30/0.31/0.32`、`argmax` 0.4.0、`faccess` 0.2.4、`network-interface` 1.1.4、`openssl-probe` 0.2.2、`rand-0.8` 0.8.8），同步扩充 `crates/libc` 与离线 `rust-src` 打包，并完成全部补丁单测、此前被阻塞的上游集成测试，以及 `fd 10.5.2` 与 `xh 0.25.3` 双板真机端到端验收。
+
+### 离线 ABI 与构建校验升级
+
+- `crates/libc` 双基线增量：净增 25 个双基线均导出的函数（另含 4 个 `siginfo_t` 固有方法）、6 个结构体/类型（4 struct + 2 type）与 159 个常量（含 124 个实有 `_SC_*` 与 termios/socket/signal 常量，合计净增 190 项，零 `*at`/`AT_*` 符号），`tools/abi-probe/run.py` 全量校验由 1,349/1,349 升至 **1,539/1,539（100.0%）**，双基线均 `layout_err=0, sig_err=0, dyn_err=0`（`ecs365`：`rodata=3923, fns=445, syms=8669`；`ecs390`：`rodata=3952, fns=446, syms=9215`），零新增豁免。
+- `tools/build-toolchain.sh` 离线 `rust-src`：完整打包 `library/`、重写路径后的 `libc/` 与 30 包离线 `vendor/`，支持 `cargo metadata --offline` 解析与 `--rust-src-only --tarball` 幂等刷新。
+
+### 生态补丁与解锁的上游测试套双板结果
+
+下表记录各生态库探针、单元测试及解锁上游集成测试的双板最终结果（全数通过双基线 `tools/check-elf.py`）：
+
+| 测试对象 | ELF 数 | RK3568J (3.9.1 LTS) | RK3588 (3.9.0 ECS) | 结果说明与根因归档 |
+|---|---:|---|---|---|
+| `rustix 1.1.7` `rustix-check`（8 组运行时探针） | 1 | PASS (`rc=0`) | PASS (`rc=0`) | 覆盖 `process`/`param`/`system`/`time`/`getrandom`/`pipe+dup`/`eventfd+poll`/`mmap_anonymous`/`net` v4+unix+`sendmsg`/`recvmsg`/`fs`+`tempfile` |
+| `rustix 1.1.7` `--lib --features all-apis` | 1 | 21P / 4F / 0I | 21P / 4F / 0I | 另 2 项 `#[should_panic]` 未开 `-Zpanic_abort_tests` 跳过；21 项 ABI 布局/常量断言全绿；4F 均为 `src/buffer.rs` 打开宿主机源码路径 `NotFound`（第 3 类） |
+| `tempfile 3.27.0`（零改上游源码） | 6 | 4/6 ELF PASS，60P / 3F / 0I | 3/6 ELF PASS，59P / 4F / 0I | `env` 1/1、`tempfile` 2/2、`lib` 0/0 双板全绿；`spooled` 3.9.1 18/18、3.9.0 17P/1F；`namedtempfile` 31P/1F；`tempdir` 8P/2F（归因见下） |
+| `nix 0.32.0` `nix-probe`（综合运行时探针） | 1 | PASS (`rc=0`) | PASS (`rc=0`) | 覆盖 `errno`/`sysconf`/`gethostname`/`User`/`stat`/`statvfs`/`Dir`/`pipe`/`fcntl`/`poll`/`socketpair`/`SockaddrIn`/`UnixAddr`/`ifaddrs`/`clock_gettime`/`getrlimit`/`sigaction` |
+| `nix 0.32.0` `--lib --all-features` | 1 | **14/14 PASS** | **14/14 PASS** | 首轮捕获 `SockaddrLike::len()` 未读 `sa_len`（`from_sockaddr_un_named` 报 `128 vs 106`，13P/1F），三版本同步修复后全绿 |
+| `tokio` `io_async_fd`（此前因缺 `nix` 阻塞） | 1 | 14P / 10F / 0I | 14P / 10F / 0I | 4 项 `register_error`/`try_new` 因 `mio` `poll` 延迟校验 fd，6 项因 `poll` 水平触发模拟与无 `POLLRDHUP` 差异（第 1 类） |
+| `tokio` `net_unix_pipe`（此前因缺 `nix` 阻塞） | 1 | 8P / 9F / 0I | 8P / 9F / 0I | 另 2 项 `#[should_panic]` 未开 `-Zpanic_abort_tests` 跳过；8 项匿名管道核心用例全绿；8F 因内核 `mkfifo` 返 `ENOSYS (71)`（第 1 类），1F `anon_pipe_spawn_echo` 因板端无独立 `echo` ELF（第 3 类） |
+| `argmax 0.4.0` `--lib` 单元测试 | 1 | **3/3 PASS** | **3/3 PASS** | 首轮捕获 ARM64 64 KiB 页减零 bug（1P/3F），改为 64 KiB 净字节预算并限制单批 `<= 120` 参数后双板全绿 |
+| `small-crates-probe`（4 个小补丁综合探针） | 1 | PASS (`rc=0`) | PASS (`rc=0`) | `faccess` 权限准确；`network-interface` 枚举 `lo0`/`en*`/`vn*` 与 MAC/IPv4/IPv6；`openssl-probe`+`rustls-native-certs` 零环境变量加载 138 / 137 张系统 CA；`rand-0.8`+`digest_auth` 零 panic 生成 291B 摘要头 |
+
+`tempfile 3.27.0` 失败项归因（零工具链/补丁缺陷）：
+- `namedtempfile::test_temp_path_resolve_missing_cwd`（双板）：删除当前目录后 SylixOS `getcwd()` 仍返回缓存路径而不返 `ENOENT`（第 1 类内核差异）。
+- `spooled::test_seek_file`（仅 3.9.0 ECS，3.9.1 LTS PASS）：3.9.0 ramfs 对 26 字节文件越界 `lseek(SEEK_SET, 27)` 修改了文件长度，使后续 `lseek(SEEK_END, 0)` 返回 `27` 而非 `26`（第 1 类 3.9.0 ramfs 差异）。
+- `tempdir::{dont_double_panic,test_rm_tempdir_threading}`（双板）：子线程显式 `panic!` 依赖 unwind（第 2 类 `panic=abort` 假设）。
+
+### 真实 CLI 应用双板端到端验收
+
+两款应用均以双基线兼容 Release ELF 部署于双板，并在默认 `VPROC_EXIT_FORCE=0` 下完成全项功能、并发压测与清理检查（测后双板均无残留进程、内存/线程泄漏或临时目录残留）：
+
+#### 1. `fd 10.5.2`（release `2.8 MiB`，双板各 18/18 功能项 + 5/5 并发压测 ALL PASS）
+
+| 验收维度 | 用例覆盖 | RK3568J (3.9.1 LTS) | RK3588 (3.9.0 ECS) |
+|---|---|---:|---:|
+| 基础检索与过滤 | `--version`、正则、`-g`、`-e`、`-t f/d`、`-d 1`、`-H`、`.gitignore`+`-I`、`-S +4k`、`-0`、`--color=always`（验证 `ctrlc` 线程在 `VPROC_EXIT_FORCE=0` 下 0.02~0.06s 退出无阻塞） | 12/12 PASS | 12/12 PASS |
+| 单文件并发执行 `-x` | 150 唯一内容文件 `-x wc -c` 与 `-x sha256sum`（3.9.1 LTS `-j 4`、3.9.0 ECS `-j 8`，输出逐条精确核对） | 2/2 PASS | 2/2 PASS |
+| 批处理自动拆批 `-X` | 150 文件（自动拆为 **2 批** `total`，150/150 命中）与 260 文件（自动拆为 **3 批** `total`，260/260 命中）分别执行 `-X wc -c` / `-X sha256sum`，跨过 `LW_CFG_SHELL_MAX_PARAMNUM=128` 零 `E2BIG`、零静默截断 | 4/4 PASS | 4/4 PASS |
+| 连续 5 轮并发压测 | 连续 5 轮 150 文件 `-x sha256sum`（每板 750 次、双板共 **1,500 次并发 `posix_spawn`**），压测前后 `ps`、物理内存、内核内存与线程数无泄漏 | 5/5 PASS | 5/5 PASS |
+
+#### 2. `xh 0.25.3`（release `17 MiB`，双板各 19/19、合计 38/38 ALL PASS）
+
+| 验收维度 | 用例覆盖 | RK3568J (3.9.1 LTS) | RK3588 (3.9.0 ECS) |
+|---|---|---:|---:|
+| 本地确定性 HTTP/1.1 | `GET`+Query+Header、`POST` JSON、`POST` stdin、`PUT`、`DELETE`、`/gzip` 解压、`/redirect/3 --follow`、multipart 上传 SHA-256、1 MiB `--download` SHA-256 | 9/9 PASS | 9/9 PASS |
+| 本地 HTTPS (TLS 1.3 + `h2`) | `--verify=<ca.pem> --http-version=2`、`SSL_CERT_FILE=<ca.pem>` 走 `rustls-native-certs`、无 CA 校验按预期拒连（`rc=1`） | 3/3 PASS | 3/3 PASS |
+| 认证与网卡绑定 | `--auth-type=basic`、`--auth-type=digest`（RFC 2617 MD5 `qop="auth"` 验证 `rand-0.8` 零 panic）、`--interface <ifname>`（验证 `network-interface` 绑定） | 3/3 PASS | 3/3 PASS |
+| 公网 HTTPS 与纯 `native-roots` | `https://example.com`（`HTTP/2.0 200 OK`）、`https://www.baidu.com`（`HTTP/1.1 200 OK`），以及显式排除 `webpki-roots` 的 `native-roots-probe`（`reqwest 0.12.28` 仅启 `rustls-tls-native-roots,http2`）在默认环境与进程内清空 `SSL_CERT_FILE`/`SSL_CERT_DIR` 两种场景均返 `HTTP/2.0 200 OK` | 4/4 PASS | 4/4 PASS |
