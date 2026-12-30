@@ -13,8 +13,12 @@ STAGE1_DIR="${RUST_DIR}/build/host/stage1"
 TARBALL_PATH="${DIST_ROOT}/sylixos-rust-toolchain-aarch64-x86_64-linux.tar.gz"
 
 PACK_ONLY=0
+RUST_SRC_ONLY=0
+INCLUDE_RUST_SRC=1
+VENDOR_RUST_SRC=1
 NO_LINK=0
 MAKE_TARBALL=1
+MAKE_TARBALL_EXPLICIT=0
 STRIP_HOST="${STRIP_HOST:-0}"
 TOOLCHAIN_NAME="sylixos"
 
@@ -24,6 +28,9 @@ Usage: SYLIXOS_BASE=<path> build-toolchain.sh [OPTIONS]
 
 Options:
   --pack-only             Reuse existing rust/build/host/stage1 without full x.py rebuild
+  --rust-src-only         Refresh lib/rustlib/src/rust inside existing dist toolchain without rebuilding rustc
+  --no-rust-src           Skip packaging rust-src into lib/rustlib/src/rust
+  --no-rust-src-vendor    Package rust-src without offline cargo vendor directory
   --no-link               Skip rustup toolchain link
   --tarball               Generate dist/sylixos-rust-toolchain-aarch64-x86_64-linux.tar.gz and .sha256 (default)
   --no-tarball            Skip generating release tarball and sha256
@@ -34,7 +41,7 @@ Options:
   -h, --help              Show this help message
 
 Environment:
-  SYLIXOS_BASE            Required path to SylixOS Base directory
+  SYLIXOS_BASE            Required path to SylixOS Base directory (optional with --rust-src-only)
   CARGO_BIN               Optional path to host cargo binary (defaults to cargo in PATH)
   SYLIXOS_CC              Optional path to aarch64-sylixos-elf-gcc
 EOF
@@ -46,16 +53,30 @@ while [[ $# -gt 0 ]]; do
             PACK_ONLY=1
             shift
             ;;
+        --rust-src-only)
+            RUST_SRC_ONLY=1
+            shift
+            ;;
+        --no-rust-src)
+            INCLUDE_RUST_SRC=0
+            shift
+            ;;
+        --no-rust-src-vendor)
+            VENDOR_RUST_SRC=0
+            shift
+            ;;
         --no-link)
             NO_LINK=1
             shift
             ;;
         --tarball)
             MAKE_TARBALL=1
+            MAKE_TARBALL_EXPLICIT=1
             shift
             ;;
         --no-tarball)
             MAKE_TARBALL=0
+            MAKE_TARBALL_EXPLICIT=1
             shift
             ;;
         --tarball-path)
@@ -65,6 +86,7 @@ while [[ $# -gt 0 ]]; do
             fi
             TARBALL_PATH="$2"
             MAKE_TARBALL=1
+            MAKE_TARBALL_EXPLICIT=1
             shift 2
             ;;
         --strip)
@@ -95,18 +117,29 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -z "${SYLIXOS_BASE:-}" ]]; then
-    echo "error: SYLIXOS_BASE is not set" >&2
-    echo "hint: SYLIXOS_BASE=/path/to/sylixos-base $0" >&2
-    exit 1
-fi
-if [[ ! -d "${SYLIXOS_BASE}" ]]; then
-    echo "error: SYLIXOS_BASE does not exist: ${SYLIXOS_BASE}" >&2
+if [[ "${RUST_SRC_ONLY}" -eq 1 && "${INCLUDE_RUST_SRC}" -eq 0 ]]; then
+    echo "error: --rust-src-only cannot be combined with --no-rust-src" >&2
     exit 1
 fi
 
+if [[ "${RUST_SRC_ONLY}" -eq 1 && "${MAKE_TARBALL_EXPLICIT}" -eq 0 ]]; then
+    MAKE_TARBALL=0
+fi
+
+if [[ "${RUST_SRC_ONLY}" -eq 0 ]]; then
+    if [[ -z "${SYLIXOS_BASE:-}" ]]; then
+        echo "error: SYLIXOS_BASE is not set" >&2
+        echo "hint: SYLIXOS_BASE=/path/to/sylixos-base $0" >&2
+        exit 1
+    fi
+    if [[ ! -d "${SYLIXOS_BASE}" ]]; then
+        echo "error: SYLIXOS_BASE does not exist: ${SYLIXOS_BASE}" >&2
+        exit 1
+    fi
+    export SYLIXOS_BASE
+fi
+
 export PATH="${REPO_ROOT}/tools:${PATH}"
-export SYLIXOS_BASE
 
 resolve_host_cargo() {
     local candidate=""
@@ -181,6 +214,155 @@ locate_stage1_rustdoc() {
     return 1
 }
 
+STAGING_DIR="${DIST_ROOT}/.${DIST_NAME}.staging.$$"
+OLD_DIR="${DIST_ROOT}/.${DIST_NAME}.old.$$"
+RUST_SRC_STAGING=""
+RUST_SRC_OLD=""
+TMP_TARBALL=""
+
+cleanup() {
+    rm -rf "${STAGING_DIR}" "${OLD_DIR}"
+    if [[ -n "${RUST_SRC_STAGING}" ]]; then
+        rm -rf "${RUST_SRC_STAGING}"
+    fi
+    if [[ -n "${RUST_SRC_OLD}" ]]; then
+        rm -rf "${RUST_SRC_OLD}"
+    fi
+    if [[ -n "${TMP_TARBALL}" ]]; then
+        rm -f "${TMP_TARBALL}"
+    fi
+}
+trap cleanup EXIT
+
+stage_rust_src() {
+    local target_root="$1"
+    local cargo_bin="$2"
+    local rustc_bin="$3"
+
+    if [[ ! -d "${RUST_DIR}/library" ]]; then
+        echo "error: rust library sources not found at ${RUST_DIR}/library" >&2
+        exit 1
+    fi
+    if [[ ! -f "${REPO_ROOT}/crates/libc/Cargo.toml" ]]; then
+        echo "error: patched libc crate not found at ${REPO_ROOT}/crates/libc" >&2
+        exit 1
+    fi
+
+    local rustlib_dir="${target_root}/lib/rustlib"
+    mkdir -p "${rustlib_dir}"
+    RUST_SRC_STAGING="${rustlib_dir}/.src.staging.$$"
+    RUST_SRC_OLD="${rustlib_dir}/.src.old.$$"
+    rm -rf "${RUST_SRC_STAGING}" "${RUST_SRC_OLD}"
+    mkdir -p "${RUST_SRC_STAGING}/rust"
+
+    tar -C "${RUST_DIR}" \
+        --exclude='.git' \
+        --exclude='library/backtrace/crates' \
+        --exclude='library/target' \
+        --exclude='library/*/target' \
+        --exclude='*.pyc' \
+        --exclude='*.pyo' \
+        --exclude='__pycache__' \
+        --exclude='.cargo-ok' \
+        -cf - library | tar -C "${RUST_SRC_STAGING}/rust" -xf -
+
+    if [[ -d "${RUST_DIR}/src/llvm-project/libunwind" ]]; then
+        tar -C "${RUST_DIR}" \
+            --exclude='.git' \
+            --exclude='*.pyc' \
+            --exclude='*.pyo' \
+            --exclude='__pycache__' \
+            -cf - src/llvm-project/libunwind | tar -C "${RUST_SRC_STAGING}/rust" -xf -
+    fi
+
+    tar -C "${REPO_ROOT}/crates" \
+        --exclude='.git' \
+        --exclude='libc/target' \
+        --exclude='*.pyc' \
+        --exclude='*.pyo' \
+        --exclude='__pycache__' \
+        --exclude='.cargo-ok' \
+        -cf - libc | tar -C "${RUST_SRC_STAGING}/rust/library" -xf -
+
+    python3 - "${RUST_SRC_STAGING}/rust/library/Cargo.toml" <<'EOF'
+import re
+import sys
+
+path = sys.argv[1]
+text = open(path, "r", encoding="utf-8").read()
+pattern = re.compile(r"""libc\s*=\s*\{\s*path\s*=\s*['"]\.\./\.\./crates/libc['"]\s*\}""")
+new_text, count = pattern.subn("libc = { path = 'libc' }", text)
+if count != 1:
+    sys.stderr.write(f"error: expected 1 libc path patch in {path}, found {count}\n")
+    sys.exit(1)
+with open(path, "w", encoding="utf-8") as f:
+    f.write(new_text)
+EOF
+
+    if [[ "${VENDOR_RUST_SRC}" -eq 1 ]]; then
+        local lib_dir="${RUST_SRC_STAGING}/rust/library"
+        mkdir -p "${lib_dir}/.cargo"
+        (
+            cd "${lib_dir}"
+            if ! RUSTC_BOOTSTRAP=1 RUSTC="${rustc_bin}" "${cargo_bin}" vendor --locked --offline --versioned-dirs vendor >/dev/null 2>&1; then
+                RUSTC_BOOTSTRAP=1 RUSTC="${rustc_bin}" "${cargo_bin}" vendor --locked --versioned-dirs vendor >/dev/null
+            fi
+        )
+        cat > "${lib_dir}/.cargo/config.toml" <<'EOF'
+[source.crates-io]
+replace-with = "vendored-sources"
+
+[source.vendored-sources]
+directory = "vendor"
+EOF
+        RUSTC_BOOTSTRAP=1 RUSTC="${rustc_bin}" "${cargo_bin}" metadata \
+            --offline \
+            --format-version 1 \
+            --manifest-path "${lib_dir}/sysroot/Cargo.toml" \
+            --filter-platform aarch64-unknown-sylixos >/dev/null
+    fi
+
+    local src_dest="${rustlib_dir}/src"
+    if [[ -e "${src_dest}" ]]; then
+        mv "${src_dest}" "${RUST_SRC_OLD}"
+    fi
+    mv "${RUST_SRC_STAGING}" "${src_dest}"
+    RUST_SRC_STAGING=""
+    rm -rf "${RUST_SRC_OLD}"
+    RUST_SRC_OLD=""
+}
+
+if [[ "${RUST_SRC_ONLY}" -eq 1 ]]; then
+    if [[ ! -x "${DIST_DIR}/bin/rustc" || ! -x "${DIST_DIR}/bin/cargo" ]]; then
+        echo "error: existing dist toolchain not found at ${DIST_DIR}; build toolchain first" >&2
+        exit 1
+    fi
+    stage_rust_src "${DIST_DIR}" "${DIST_DIR}/bin/cargo" "${DIST_DIR}/bin/rustc"
+    if [[ "${MAKE_TARBALL}" -eq 1 ]]; then
+        mkdir -p "$(dirname "${TARBALL_PATH}")"
+        TMP_TARBALL="${TARBALL_PATH}.tmp.$$"
+        tar -C "${DIST_ROOT}" -czf "${TMP_TARBALL}" "${DIST_NAME}"
+        mv -f "${TMP_TARBALL}" "${TARBALL_PATH}"
+        TMP_TARBALL=""
+        SHA256_PATH="${TARBALL_PATH}.sha256"
+        (
+            cd "$(dirname "${TARBALL_PATH}")"
+            sha256sum "$(basename "${TARBALL_PATH}")" > "$(basename "${SHA256_PATH}")"
+        )
+    fi
+    msg="Updated rust-src at ${DIST_DIR}/lib/rustlib/src/rust"
+    if [[ "${VENDOR_RUST_SRC}" -eq 1 ]]; then
+        msg="${msg} (offline vendored)"
+    else
+        msg="${msg} (no vendor)"
+    fi
+    if [[ "${MAKE_TARBALL}" -eq 1 ]]; then
+        msg="${msg}; tarball=${TARBALL_PATH}"
+    fi
+    echo "${msg}"
+    exit 0
+fi
+
 HOST_CARGO="$(resolve_host_cargo)"
 
 if [[ "${PACK_ONLY}" -eq 0 ]]; then
@@ -201,17 +383,6 @@ if [[ -z "${RUSTDOC_SRC}" ]]; then
 fi
 
 mkdir -p "${DIST_ROOT}"
-STAGING_DIR="${DIST_ROOT}/.${DIST_NAME}.staging.$$"
-OLD_DIR="${DIST_ROOT}/.${DIST_NAME}.old.$$"
-TMP_TARBALL=""
-
-cleanup() {
-    rm -rf "${STAGING_DIR}" "${OLD_DIR}"
-    if [[ -n "${TMP_TARBALL}" ]]; then
-        rm -f "${TMP_TARBALL}"
-    fi
-}
-trap cleanup EXIT
 
 mkdir -p "${STAGING_DIR}/bin" "${STAGING_DIR}/lib" \
     "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib" \
@@ -334,6 +505,10 @@ done
 env -i PATH="/usr/local/bin:/usr/bin:/bin" "${STAGING_DIR}/bin/rustc" -V >/dev/null
 env -i PATH="/usr/local/bin:/usr/bin:/bin" "${STAGING_DIR}/bin/rustdoc" -V >/dev/null
 env -i PATH="/usr/local/bin:/usr/bin:/bin" "${STAGING_DIR}/bin/cargo" -V >/dev/null
+
+if [[ "${INCLUDE_RUST_SRC}" -eq 1 ]]; then
+    stage_rust_src "${STAGING_DIR}" "${STAGING_DIR}/bin/cargo" "${STAGING_DIR}/bin/rustc"
+fi
 
 if [[ -e "${DIST_DIR}" ]]; then
     mv "${DIST_DIR}" "${OLD_DIR}"
