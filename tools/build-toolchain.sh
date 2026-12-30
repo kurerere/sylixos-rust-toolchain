@@ -234,6 +234,61 @@ cleanup() {
 }
 trap cleanup EXIT
 
+verify_libc_sync() {
+    local dst_libc="$1"
+    python3 - "${REPO_ROOT}/crates/libc" "${dst_libc}" <<'EOF'
+import os
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+dst = Path(sys.argv[2])
+
+if not src.is_dir():
+    sys.stderr.write(f"error: source libc directory missing: {src}\n")
+    sys.exit(1)
+if not dst.is_dir():
+    sys.stderr.write(f"error: dist libc directory missing: {dst}\n")
+    sys.exit(1)
+
+def collect(root: Path) -> dict[str, bytes]:
+    items: dict[str, bytes] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        cur = Path(dirpath)
+        rel = cur.relative_to(root)
+        if not rel.parts:
+            dirnames[:] = sorted(d for d in dirnames if d not in {"target", ".git", "__pycache__"})
+        else:
+            dirnames[:] = sorted(d for d in dirnames if d not in {".git", "__pycache__"})
+        for name in sorted(filenames):
+            if name == ".cargo-ok" or name.endswith((".pyc", ".pyo")):
+                continue
+            p = cur / name
+            key = (rel / name).as_posix()
+            if p.is_symlink():
+                items[key] = b"SYMLINK:" + os.readlink(p).encode("utf-8", errors="surrogateescape")
+            else:
+                items[key] = p.read_bytes()
+    return items
+
+src_files = collect(src)
+dst_files = collect(dst)
+only_src = sorted(set(src_files) - set(dst_files))
+only_dst = sorted(set(dst_files) - set(src_files))
+diff_files = sorted(k for k in set(src_files) & set(dst_files) if src_files[k] != dst_files[k])
+
+if only_src or only_dst or diff_files:
+    sys.stderr.write(f"error: dist libc mismatch: {dst} vs {src}\n")
+    if only_src:
+        sys.stderr.write(f"  missing ({len(only_src)}): {', '.join(only_src[:20])}\n")
+    if only_dst:
+        sys.stderr.write(f"  extra ({len(only_dst)}): {', '.join(only_dst[:20])}\n")
+    if diff_files:
+        sys.stderr.write(f"  changed ({len(diff_files)}): {', '.join(diff_files[:20])}\n")
+    sys.exit(1)
+EOF
+}
+
 stage_rust_src() {
     local target_root="$1"
     local cargo_bin="$2"
@@ -283,6 +338,8 @@ stage_rust_src() {
         --exclude='__pycache__' \
         --exclude='.cargo-ok' \
         -cf - libc | tar -C "${RUST_SRC_STAGING}/rust/library" -xf -
+
+    verify_libc_sync "${RUST_SRC_STAGING}/rust/library/libc"
 
     python3 - "${RUST_SRC_STAGING}/rust/library/Cargo.toml" <<'EOF'
 import re
@@ -339,6 +396,7 @@ if [[ "${RUST_SRC_ONLY}" -eq 1 ]]; then
     fi
     stage_rust_src "${DIST_DIR}" "${DIST_DIR}/bin/cargo" "${DIST_DIR}/bin/rustc"
     if [[ "${MAKE_TARBALL}" -eq 1 ]]; then
+        verify_libc_sync "${DIST_DIR}/lib/rustlib/src/rust/library/libc"
         mkdir -p "$(dirname "${TARBALL_PATH}")"
         TMP_TARBALL="${TARBALL_PATH}.tmp.$$"
         tar -C "${DIST_ROOT}" -czf "${TMP_TARBALL}" "${DIST_NAME}"
@@ -525,6 +583,9 @@ if [[ "${NO_LINK}" -eq 0 ]]; then
 fi
 
 if [[ "${MAKE_TARBALL}" -eq 1 ]]; then
+    if [[ "${INCLUDE_RUST_SRC}" -eq 1 ]]; then
+        verify_libc_sync "${DIST_DIR}/lib/rustlib/src/rust/library/libc"
+    fi
     mkdir -p "$(dirname "${TARBALL_PATH}")"
     TMP_TARBALL="${TARBALL_PATH}.tmp.$$"
     tar -C "${DIST_ROOT}" -czf "${TMP_TARBALL}" "${DIST_NAME}"

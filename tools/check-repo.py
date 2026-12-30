@@ -3,8 +3,12 @@ import argparse
 import io
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import tokenize
+import tomllib
 from pathlib import Path
 
 REQUIRED_BASE_REV_KEYS = ("rust_repo", "rust_rev", "backtrace_repo", "backtrace_rev")
@@ -18,6 +22,35 @@ FORBIDDEN_TOOL_RE = re.compile(FORBIDDEN_TOOL_TOKEN, re.IGNORECASE)
 TOKIO_MAIN_RE = re.compile(r"#\[\s*tokio\s*::\s*main\b")
 PATCH_PATH_RE = re.compile(r'path\s*=\s*"([^"]+)"')
 HEREDOC_START_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
+README_CRATE_SECTION_HEADING = "### 补丁 Crate 清单与要点"
+README_SECTION_END_RE = re.compile(r"^#{2,3}\s+")
+README_CRATE_COUNT_RE = re.compile(r"全部\s*(\d+)\s*个补丁\s*crate")
+README_CRATE_ENTRY_RE = re.compile(
+    r"`([A-Za-z0-9][A-Za-z0-9._-]*)`\s*[（(](\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)(?:[^）)]*)[）)]"
+)
+README_SHORTHAND_VER_RE = re.compile(r"/\s*`\d+\.\d+(?:\.\d+)?`")
+DENY_UNEXPECTED_CFGS_RE = re.compile(
+    r"^\s*#!\[\s*deny\s*\([^]]*\bunexpected_cfgs\b[^]]*\)\s*\]",
+    re.MULTILINE,
+)
+HOST_CHECK_CORE_CRATES = (
+    "libc",
+    "rustix",
+    "cc",
+    "getrandom-0.4",
+    "network-interface",
+    "terminal_size",
+)
+SYLIXOS_TARGET_NAME = "aarch64-unknown-sylixos"
+DIST_TOOLCHAIN_REL = Path("dist") / "sylixos-rust-toolchain-aarch64"
+DIST_RUST_LIB_REL = DIST_TOOLCHAIN_REL / "lib" / "rustlib" / "src" / "rust" / "library"
+DIST_LIBC_REL = DIST_RUST_LIB_REL / "libc"
+OFFLINE_MISSING_TOKENS = (
+    "failed to download",
+    "no matching package named",
+    "cannot fetch",
+    "not found in cache",
+)
 
 
 def rel_str(root: Path, path: Path) -> str:
@@ -332,6 +365,433 @@ def check_paths_policy_and_comments(root: Path, errors: list[str]) -> None:
             )
 
 
+def list_crate_dirs(root: Path) -> list[str]:
+    crates_dir = root / "crates"
+    if not crates_dir.is_dir():
+        return []
+    return sorted(
+        p.name for p in crates_dir.iterdir() if p.is_dir() and p.name != "__pycache__"
+    )
+
+
+def read_crate_version(cargo_toml: Path) -> str | None:
+    if not cargo_toml.is_file():
+        return None
+    try:
+        data = tomllib.loads(cargo_toml.read_text(encoding="utf-8", errors="replace"))
+    except tomllib.TOMLDecodeError:
+        return None
+    pkg = data.get("package")
+    if not isinstance(pkg, dict):
+        return None
+    ver = pkg.get("version")
+    return ver if isinstance(ver, str) else None
+
+
+def check_readme_crate_list(root: Path, errors: list[str]) -> None:
+    readme = root / "README.md"
+    if not readme.is_file():
+        errors.append("missing README.md; document all patched crates there")
+        return
+
+    actual_dirs = list_crate_dirs(root)
+    actual_set = set(actual_dirs)
+    text = readme.read_text(encoding="utf-8", errors="replace")
+    lines = text.splitlines()
+
+    count_matches = list(README_CRATE_COUNT_RE.finditer(text))
+    if not count_matches:
+        errors.append(
+            "README.md: missing total crate count declaration matching '全部 <N> 个补丁 crate'"
+        )
+    else:
+        for m in count_matches:
+            declared = int(m.group(1))
+            if declared != len(actual_dirs):
+                errors.append(
+                    f"README.md: declared patch crate count {declared} does not match "
+                    f"crates/ directory count {len(actual_dirs)}"
+                )
+
+    section_start: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip() == README_CRATE_SECTION_HEADING:
+            section_start = idx + 1
+            break
+    if section_start is None:
+        errors.append(
+            f"README.md: missing section heading '{README_CRATE_SECTION_HEADING}'"
+        )
+        return
+
+    section_end = len(lines)
+    for idx in range(section_start, len(lines)):
+        if README_SECTION_END_RE.match(lines[idx]):
+            section_end = idx
+            break
+    section_lines = lines[section_start:section_end]
+
+    for offset, line in enumerate(section_lines):
+        lineno = section_start + offset + 1
+        sm = README_SHORTHAND_VER_RE.search(line)
+        if sm:
+            errors.append(
+                f"README.md:{lineno}: shorthand crate version '{sm.group(0)}' is forbidden; "
+                "expand to explicit '<crate-dir>`（<semver>）' entries"
+            )
+
+    section_text = "\n".join(section_lines)
+    readme_versions: dict[str, str] = {}
+    for m in README_CRATE_ENTRY_RE.finditer(section_text):
+        name = m.group(1)
+        ver = m.group(2)
+        if name in readme_versions:
+            errors.append(
+                f"README.md: duplicate patch crate entry '{name}' in '{README_CRATE_SECTION_HEADING}'"
+            )
+            continue
+        readme_versions[name] = ver
+
+    readme_set = set(readme_versions)
+    for missing in sorted(actual_set - readme_set):
+        errors.append(
+            f"README.md: crate '{missing}' exists under crates/ but is missing from "
+            f"'{README_CRATE_SECTION_HEADING}'"
+        )
+    for extra in sorted(readme_set - actual_set):
+        errors.append(
+            f"README.md: crate '{extra}' is listed in '{README_CRATE_SECTION_HEADING}' "
+            "but does not exist under crates/"
+        )
+
+    for name in sorted(actual_set & readme_set):
+        cargo_toml = root / "crates" / name / "Cargo.toml"
+        actual_ver = read_crate_version(cargo_toml)
+        if actual_ver is None:
+            errors.append(
+                f"crates/{name}/Cargo.toml: unable to read [package] version for README comparison"
+            )
+            continue
+        listed_ver = readme_versions[name]
+        if listed_ver != actual_ver:
+            errors.append(
+                f"README.md: crate '{name}' version '{listed_ver}' does not match "
+                f"crates/{name}/Cargo.toml version '{actual_ver}'"
+            )
+
+
+def rustc_has_sylixos_target(rustc_bin: str) -> bool | None:
+    try:
+        res = subprocess.run(
+            [rustc_bin, "--print", "target-list"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    return SYLIXOS_TARGET_NAME in res.stdout.splitlines()
+
+
+def resolve_host_toolchain() -> tuple[str, str] | None:
+    base_env = os.environ.copy()
+    base_env.pop("RUSTUP_TOOLCHAIN", None)
+    base_env.pop("CARGO_BUILD_TARGET", None)
+
+    rustup = shutil.which("rustup")
+    if rustup:
+        candidates: list[tuple[str, str]] = []
+        try:
+            r_res = subprocess.run(
+                [rustup, "which", "rustc"],
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            c_res = subprocess.run(
+                [rustup, "which", "cargo"],
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if r_res.returncode == 0 and c_res.returncode == 0:
+                candidates.append((r_res.stdout.strip(), c_res.stdout.strip()))
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+        try:
+            tl = subprocess.run(
+                [rustup, "toolchain", "list"],
+                env=base_env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if tl.returncode == 0:
+                tc_names: list[str] = []
+                for line in tl.stdout.splitlines():
+                    parts = line.split()
+                    if not parts:
+                        continue
+                    tc = parts[0]
+                    if "sylixos" in tc.lower():
+                        continue
+                    if "(default)" in line:
+                        tc_names.insert(0, tc)
+                    else:
+                        tc_names.append(tc)
+                for tc in tc_names:
+                    r_res = subprocess.run(
+                        [rustup, "which", "--toolchain", tc, "rustc"],
+                        env=base_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    c_res = subprocess.run(
+                        [rustup, "which", "--toolchain", tc, "cargo"],
+                        env=base_env,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    if r_res.returncode == 0 and c_res.returncode == 0:
+                        candidates.append((r_res.stdout.strip(), c_res.stdout.strip()))
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+        seen: set[tuple[str, str]] = set()
+        for rustc_bin, cargo_bin in candidates:
+            if not rustc_bin or not cargo_bin or (rustc_bin, cargo_bin) in seen:
+                continue
+            seen.add((rustc_bin, cargo_bin))
+            if not (os.access(rustc_bin, os.X_OK) and os.access(cargo_bin, os.X_OK)):
+                continue
+            has_sylixos = rustc_has_sylixos_target(rustc_bin)
+            if has_sylixos is False:
+                return rustc_bin, cargo_bin
+
+    rustc_bin = shutil.which("rustc")
+    cargo_bin = shutil.which("cargo")
+    if rustc_bin and cargo_bin:
+        has_sylixos = rustc_has_sylixos_target(rustc_bin)
+        if has_sylixos is False:
+            return rustc_bin, cargo_bin
+    return None
+
+
+def crate_denies_unexpected_cfgs(crate_dir: Path) -> bool:
+    cargo_toml = crate_dir / "Cargo.toml"
+    if cargo_toml.is_file():
+        try:
+            data = tomllib.loads(cargo_toml.read_text(encoding="utf-8", errors="replace"))
+        except tomllib.TOMLDecodeError:
+            data = {}
+        lints = data.get("lints")
+        if isinstance(lints, dict):
+            rust_lints = lints.get("rust")
+            if isinstance(rust_lints, dict):
+                uc = rust_lints.get("unexpected_cfgs")
+                if uc == "deny":
+                    return True
+                if isinstance(uc, dict) and uc.get("level") == "deny":
+                    return True
+
+    for entry in (crate_dir / "src" / "lib.rs", crate_dir / "src" / "main.rs"):
+        if not entry.is_file():
+            continue
+        text = entry.read_text(encoding="utf-8", errors="replace")
+        if DENY_UNEXPECTED_CFGS_RE.search(text):
+            return True
+    return False
+
+
+def discover_host_check_crates(root: Path) -> list[str]:
+    crates_dir = root / "crates"
+    selected: set[str] = set()
+    for name in list_crate_dirs(root):
+        if crate_denies_unexpected_cfgs(crates_dir / name):
+            selected.add(name)
+    for name in HOST_CHECK_CORE_CRATES:
+        if (crates_dir / name).is_dir():
+            selected.add(name)
+    return sorted(selected)
+
+
+def make_crate_copy_ignore(crate_root: Path):
+    def _ignore(dirpath: str, names: list[str]) -> list[str]:
+        dp = Path(dirpath)
+        ignored: list[str] = []
+        for name in names:
+            if name in {".git", "__pycache__", ".cargo-ok"} or name.endswith((".pyc", ".pyo")):
+                ignored.append(name)
+            elif name == "target" and dp == crate_root:
+                ignored.append(name)
+        return ignored
+
+    return _ignore
+
+
+def check_host_unexpected_cfgs(root: Path, errors: list[str]) -> None:
+    targets = discover_host_check_crates(root)
+    if not targets:
+        return
+
+    toolchain = resolve_host_toolchain()
+    if toolchain is None:
+        errors.append(
+            "host check: unable to locate a host default rustc/cargo without "
+            f"'{SYLIXOS_TARGET_NAME}' in target-list; pass --skip-host-check to bypass"
+        )
+        return
+
+    host_rustc, host_cargo = toolchain
+    libc_dir = root / "crates" / "libc"
+
+    with tempfile.TemporaryDirectory(prefix="sylixos-host-check-") as td:
+        td_path = Path(td)
+        env = os.environ.copy()
+        env.pop("RUSTUP_TOOLCHAIN", None)
+        env.pop("CARGO_BUILD_TARGET", None)
+        env.pop("RUSTFLAGS", None)
+        env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+        env["RUSTC"] = host_rustc
+        env["CARGO_TARGET_DIR"] = str(td_path / "target")
+
+        for name in targets:
+            src_crate = root / "crates" / name
+            ws = td_path / f"ws_{name}"
+            shutil.copytree(src_crate, ws, ignore=make_crate_copy_ignore(src_crate))
+            lock_file = ws / "Cargo.lock"
+            if lock_file.exists():
+                lock_file.unlink()
+            try:
+                manifest = tomllib.loads((ws / "Cargo.toml").read_text(encoding="utf-8", errors="replace"))
+            except tomllib.TOMLDecodeError:
+                manifest = {}
+            if "workspace" not in manifest and name != "libc" and libc_dir.is_dir():
+                cargo_cfg_dir = ws / ".cargo"
+                cargo_cfg_dir.mkdir(exist_ok=True)
+                (cargo_cfg_dir / "config.toml").write_text(
+                    f'[patch.crates-io]\nlibc = {{ path = "{libc_dir.as_posix()}" }}\n',
+                    encoding="utf-8",
+                )
+
+            base_cmd = [host_cargo, "check", "--lib", "--manifest-path", str(ws / "Cargo.toml")]
+            res = subprocess.run(
+                base_cmd[:3] + ["--offline"] + base_cmd[3:],
+                cwd=ws,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode != 0:
+                lower_err = res.stderr.lower()
+                if any(tok in lower_err for tok in OFFLINE_MISSING_TOKENS):
+                    res = subprocess.run(
+                        base_cmd,
+                        cwd=ws,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                    )
+
+            unexp_errors = [
+                ln.strip()
+                for ln in res.stderr.splitlines()
+                if ("unexpected_cfgs" in ln or "unexpected `cfg`" in ln)
+                and ln.lstrip().startswith("error")
+            ]
+            if res.returncode != 0 or unexp_errors:
+                detail_lines = unexp_errors[:3]
+                if not detail_lines:
+                    detail_lines = [
+                        ln.strip()
+                        for ln in res.stderr.splitlines()
+                        if ln.lstrip().startswith("error")
+                    ][:3]
+                detail = " | ".join(detail_lines) if detail_lines else f"exit code {res.returncode}"
+                errors.append(
+                    f"crates/{name}: host rustc check failed ({detail})"
+                )
+
+
+def collect_libc_tree(root: Path) -> dict[str, bytes]:
+    items: dict[str, bytes] = {}
+    for dirpath, dirnames, filenames in os.walk(root):
+        cur = Path(dirpath)
+        rel = cur.relative_to(root)
+        if not rel.parts:
+            dirnames[:] = sorted(d for d in dirnames if d not in {"target", ".git", "__pycache__"})
+        else:
+            dirnames[:] = sorted(d for d in dirnames if d not in {".git", "__pycache__"})
+        for name in sorted(filenames):
+            if name == ".cargo-ok" or name.endswith((".pyc", ".pyo")):
+                continue
+            p = cur / name
+            key = (rel / name).as_posix()
+            if p.is_symlink():
+                items[key] = b"SYMLINK:" + os.readlink(p).encode("utf-8", errors="surrogateescape")
+            else:
+                items[key] = p.read_bytes()
+    return items
+
+
+def check_dist_libc_sync(root: Path, require_dist: bool, errors: list[str]) -> None:
+    dist_tc = root / DIST_TOOLCHAIN_REL
+    dist_lib = root / DIST_RUST_LIB_REL
+    dist_libc = root / DIST_LIBC_REL
+    src_libc = root / "crates" / "libc"
+
+    if not dist_tc.is_dir():
+        if require_dist:
+            errors.append(
+                f"missing {DIST_TOOLCHAIN_REL.as_posix()}; build toolchain first"
+            )
+        return
+    if not dist_lib.is_dir():
+        if require_dist:
+            errors.append(
+                f"missing {DIST_RUST_LIB_REL.as_posix()}; refresh rust-src"
+            )
+        return
+    if not dist_libc.is_dir():
+        errors.append(
+            f"missing {DIST_LIBC_REL.as_posix()}; refresh rust-src via tools/build-toolchain.sh --rust-src-only"
+        )
+        return
+    if not src_libc.is_dir():
+        return
+
+    src_files = collect_libc_tree(src_libc)
+    dst_files = collect_libc_tree(dist_libc)
+    only_src = sorted(set(src_files) - set(dst_files))
+    only_dst = sorted(set(dst_files) - set(src_files))
+    diff_files = sorted(
+        k for k in set(src_files) & set(dst_files) if src_files[k] != dst_files[k]
+    )
+
+    if only_src:
+        errors.append(
+            f"{DIST_LIBC_REL.as_posix()}: missing {len(only_src)} file(s) from crates/libc "
+            f"({', '.join(only_src[:20])})"
+        )
+    if only_dst:
+        errors.append(
+            f"{DIST_LIBC_REL.as_posix()}: has {len(only_dst)} extra file(s) not in crates/libc "
+            f"({', '.join(only_dst[:20])})"
+        )
+    if diff_files:
+        errors.append(
+            f"{DIST_LIBC_REL.as_posix()}: {len(diff_files)} file(s) differ from crates/libc "
+            f"({', '.join(diff_files[:20])})"
+        )
+
+
 def check_leftovers(root: Path, errors: list[str]) -> None:
     for dirpath, dirnames, filenames in os.walk(root):
         cur = Path(dirpath)
@@ -366,6 +826,16 @@ def main() -> int:
         default=str(Path(__file__).resolve().parent.parent),
         help="Repository root directory to inspect (default: script parent dir)",
     )
+    parser.add_argument(
+        "--skip-host-check",
+        action="store_true",
+        help="Skip host default rustc unexpected_cfgs check on patched crates",
+    )
+    parser.add_argument(
+        "--require-dist",
+        action="store_true",
+        help="Fail if dist toolchain rust-src directory is not present",
+    )
     args = parser.parse_args()
     root = Path(args.root).resolve()
     if not root.is_dir():
@@ -374,9 +844,13 @@ def main() -> int:
 
     errors: list[str] = []
     check_patch_manifest(root, errors)
+    check_readme_crate_list(root, errors)
     check_patches_metadata(root, errors)
     check_tokio_main(root, errors)
     check_paths_policy_and_comments(root, errors)
+    check_dist_libc_sync(root, args.require_dist, errors)
+    if not args.skip_host_check:
+        check_host_unexpected_cfgs(root, errors)
     check_leftovers(root, errors)
 
     if errors:

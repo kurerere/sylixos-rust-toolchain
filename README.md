@@ -26,7 +26,7 @@ export SYLIXOS_BASE=/path/to/sylixos-base
 cargo +sylixos build --target aarch64-unknown-sylixos --release
 ```
 
-包含 `libc` 在内的全部 25 个补丁 crate 均位于 `crates/` 并统一在 `crates/patch-crates-io.toml` 注册。外部项目可通过本地路径或单一 Git 仓库 URL 直接在 `[patch.crates-io]` 引用（`aarch64-sylixos-elf-gcc` 不在默认位置时设置 `SYLIXOS_CC`）：
+包含 `libc` 在内的全部 26 个补丁 crate 均位于 `crates/` 并统一在 `crates/patch-crates-io.toml` 注册。外部项目可通过本地路径或单一 Git 仓库 URL 直接在 `[patch.crates-io]` 引用（`aarch64-sylixos-elf-gcc` 不在默认位置时设置 `SYLIXOS_CC`）：
 
 ```toml
 [patch.crates-io]
@@ -37,10 +37,11 @@ tokio = { git = "https://github.com/kurerere/sylixos-rust-toolchain", tag = "v1.
 
 ### 补丁 Crate 清单与要点
 
-- **基础与运行时**：`libc`（0.2.192）、`cc`（1.16.0）、`errno`（0.3.15）、`getrandom-0.2` / `0.3` / `0.4`、`parking_lot_core`（0.9.12）、`num_cpus`（1.17.0）、`memmap2`（0.9.12）、`terminal_size`（0.4.4）、`walkdir`（3.1.1）。
+- **基础与运行时**：`libc`（0.2.192）、`cc`（1.16.0）、`errno`（0.3.15）、`getrandom-0.2`（0.2.15）/ `getrandom-0.3`（0.3.3）/ `getrandom-0.4`（0.4.4）、`parking_lot_core`（0.9.12）、`num_cpus`（1.17.0）、`memmap2`（0.9.12）、`terminal_size`（0.4.4）、`walkdir`（3.1.1）。
 - **网络、异步与加密**：`socket2`（0.6.7）、`mio`（1.2.6）、`tokio`（1.55.1）、`ring`（0.17.14）、`if-addrs`（0.16.0）。
 - **系统接口（双基线非 `*at` 策略）**：`rustix`（1.1.7，`use-libc` 后端）、`nix-0.30`（0.30.1）/ `nix-0.31`（0.31.4）/ `nix-0.32`（0.32.0）、`faccess`（0.2.4）。严格遵循 `ecs365` / `ecs390` 双基线导出交集，裁剪仅 `ecs390` 存在的 `*at`/`AT_*` 族接口以保证产物跨版本可加载；对齐 BSD `sockaddr*` 长度字段（含 `SockaddrLike::len()`）、无 `d_ino` 的 `dirent` 及 `termios` 布局。
 - **TLS、随机源、网卡与命令行批处理**：
+  - `aws-lc-sys`（0.48.0）：`sylixos` 下跳过 `-pthread` 与 `find_package(Threads)`、启用 `-DOPENSSL_SYLIXOS=1` 与 `-mno-outline-atomics`、关闭 ELF 弱符号钩子、以固定 `x0` 的 EL0 寄存器探测 `id_aa64pfr0_el1`/`id_aa64isar0_el1`、使用 `getentropy` + `jitterentropy` 熵源并标记无 `fork`；内置对齐 SylixOS ABI（`tm`/`pthread_rwlock_t`/`FILE`）的预生成绑定，免 `bindgen`/`libclang` 支持 `aws-lc-rs 1.20`、`rustls 0.23` 与 `reqwest 0.13` 默认 TLS 后端。
   - `openssl-probe`（0.2.2）：新增 SylixOS 默认系统 CA 路径 `/lib/jsre/certs/ca-certificates.crt` 与 `/lib/jsre/certs`（兼容 `/etc/ssl/certs`），使 `rustls-native-certs` 在无 `SSL_CERT_FILE`/`SSL_CERT_DIR` 环境变量时也能自动发现根证书。
   - `rand-0.8`（0.8.8）：`ReseedingRng` 在 `target_os = "sylixos"` 上跳过 `pthread_atfork`，避免 `thread_rng()` 与 HTTP Digest 认证触发 `ENOSYS` panic。
   - `network-interface`（1.1.4）：基于 `getifaddrs` 枚举网卡 IPv4/IPv6 与 MAC 地址，按 `IFF_BROADCAST` 过滤避免伪广播地址。
@@ -58,7 +59,7 @@ cargo +sylixos build --release --target aarch64-unknown-sylixos --no-default-fea
 
   板端使用 `-x`/`-X` 时，目标子命令须传真实 ELF（如 `/usr/local/bin/wc`、`/usr/local/bin/sha256sum`），不可调用 ttinyShell 内建命令；超 120 个文件时 `-X` 经 `crates/argmax` 自动分批执行。
 
-- **`xh`（`0.25.3`）**：基于 `reqwest 0.12` 与已验证的 `ring 0.17.14`（规避 `0.26.x` 引入的 `aws-lc-sys`）：
+- **`xh`（`0.25.3`）**：基于 `reqwest 0.12` 与 `ring 0.17.14`（新版 `reqwest 0.13` / `rustls` 默认 `aws-lc-rs` 后端已由 `crates/aws-lc-sys` 支持）：
 
 ```bash
 cargo +sylixos build --release --target aarch64-unknown-sylixos --no-default-features --features rustls,network-interface
