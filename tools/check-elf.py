@@ -189,6 +189,8 @@ def check_program_headers(readelf, path):
             errors.append("forbidden PT_GNU_RELRO program header present")
         elif s.startswith("GNU_EH_FRAME"):
             errors.append("forbidden PT_GNU_EH_FRAME program header present")
+        elif s.startswith("TLS"):
+            errors.append("forbidden PT_TLS program header present (target uses emulated TLS)")
         elif s.startswith("LOAD"):
             parts = s.split()
             align_str = parts[-1]

@@ -37,3 +37,7 @@ path = "src/lib.rs"
 [[example]]
 name = "probe"
 path = "examples/probe.rs"
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(target_os, values("sylixos"))']

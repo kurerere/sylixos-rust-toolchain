@@ -267,6 +267,7 @@ const APPLE_ABI: &[&str] = &["ios", "macos", "tvos", "visionos", "watchos"];
 const WINDOWS: &str = "windows";
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
     // Avoid assuming the working directory is the same is the $CARGO_MANIFEST_DIR so that toolchains
     // which may assume other working directories can still build this code.
     let c_root_dir = PathBuf::from(

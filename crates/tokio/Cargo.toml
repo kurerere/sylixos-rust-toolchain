@@ -1062,4 +1062,5 @@ check-cfg = [
     "cfg(tokio_no_tuning_tests)",
     "cfg(tokio_unstable)",
     'cfg(target_os, values("cygwin"))',
+    'cfg(target_os, values("sylixos"))',
 ]

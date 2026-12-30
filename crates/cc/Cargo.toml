@@ -86,7 +86,7 @@ missing_docs = "warn"
 [lints.rust.unexpected_cfgs]
 level = "allow"
 priority = 0
-check-cfg = ["cfg(disable_clang_cl_tests)"]
+check-cfg = ["cfg(disable_clang_cl_tests)", 'cfg(target_os, values("sylixos"))']
 
 [profile.release]
 opt-level = 3

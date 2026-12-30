@@ -6,6 +6,10 @@ use crate::backend::c;
 #[cfg(target_os = "linux")]
 use crate::backend::conv::ret_u32;
 use crate::backend::conv::{borrowed_fd, ret, ret_owned_fd, ret_send_recv, send_recv_len};
+#[cfg(target_os = "sylixos")]
+use crate::backend::conv::ret_c_int;
+#[cfg(target_os = "sylixos")]
+use crate::fd::AsFd as _;
 use crate::fd::{BorrowedFd, OwnedFd};
 use crate::io;
 use crate::net::addr::SocketAddrArg;
@@ -116,6 +120,35 @@ pub(crate) fn socket(
     }
 }
 
+#[cfg(target_os = "sylixos")]
+fn ensure_sylixos_socket_flags(
+    fd: BorrowedFd<'_>,
+    flags: SocketFlags,
+    clear_nonblock: bool,
+) -> io::Result<()> {
+    let want_nonblock = flags.contains(SocketFlags::NONBLOCK);
+    let want_cloexec = flags.contains(SocketFlags::CLOEXEC);
+    let should_clear = clear_nonblock && !want_nonblock;
+    unsafe {
+        let raw_fd = borrowed_fd(fd);
+        if want_nonblock || should_clear {
+            let cur = ret_c_int(c::fcntl(raw_fd, c::F_GETFL))?;
+            if want_nonblock && (cur & c::O_NONBLOCK) == 0 {
+                ret_c_int(c::fcntl(raw_fd, c::F_SETFL, cur | c::O_NONBLOCK))?;
+            } else if should_clear && (cur & c::O_NONBLOCK) != 0 {
+                ret_c_int(c::fcntl(raw_fd, c::F_SETFL, cur & !c::O_NONBLOCK))?;
+            }
+        }
+        if want_cloexec {
+            let cur = ret_c_int(c::fcntl(raw_fd, c::F_GETFD))?;
+            if (cur & c::FD_CLOEXEC) == 0 {
+                ret_c_int(c::fcntl(raw_fd, c::F_SETFD, cur | c::FD_CLOEXEC))?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn socket_with(
     domain: AddressFamily,
     type_: SocketType,
@@ -126,6 +159,26 @@ pub(crate) fn socket_with(
         Some(p) => p.0.get(),
         None => 0,
     };
+    #[cfg(target_os = "sylixos")]
+    unsafe {
+        let flag_bits = flags & (SocketFlags::NONBLOCK | SocketFlags::CLOEXEC);
+        let owned_fd = match ret_owned_fd(c::socket(
+            domain.0 as c::c_int,
+            (type_.0 | flags.bits()) as c::c_int,
+            raw_protocol as c::c_int,
+        )) {
+            Ok(fd) => fd,
+            Err(io::Errno::INVAL) if !flag_bits.is_empty() => ret_owned_fd(c::socket(
+                domain.0 as c::c_int,
+                (type_.0 | (flags.bits() & !flag_bits.bits())) as c::c_int,
+                raw_protocol as c::c_int,
+            ))?,
+            Err(err) => return Err(err),
+        };
+        ensure_sylixos_socket_flags(owned_fd.as_fd(), flag_bits, false)?;
+        return Ok(owned_fd);
+    }
+    #[cfg(not(target_os = "sylixos"))]
     unsafe {
         ret_owned_fd(c::socket(
             domain.0 as c::c_int,
@@ -178,6 +231,8 @@ pub(crate) fn listen(sockfd: BorrowedFd<'_>, backlog: c::c_int) -> io::Result<()
 pub(crate) fn accept(sockfd: BorrowedFd<'_>) -> io::Result<OwnedFd> {
     unsafe {
         let owned_fd = ret_owned_fd(c::accept(borrowed_fd(sockfd), null_mut(), null_mut()))?;
+        #[cfg(target_os = "sylixos")]
+        ensure_sylixos_socket_flags(owned_fd.as_fd(), SocketFlags::empty(), true)?;
         Ok(owned_fd)
     }
 }
@@ -293,6 +348,24 @@ pub(crate) fn sendmmsg(
     target_os = "vita",
 )))]
 pub(crate) fn accept_with(sockfd: BorrowedFd<'_>, flags: SocketFlags) -> io::Result<OwnedFd> {
+    #[cfg(target_os = "sylixos")]
+    unsafe {
+        let owned_fd = match ret_owned_fd(c::accept4(
+            borrowed_fd(sockfd),
+            null_mut(),
+            null_mut(),
+            flags.bits() as c::c_int,
+        )) {
+            Ok(fd) => fd,
+            Err(io::Errno::NOSYS) | Err(io::Errno::INVAL) => {
+                ret_owned_fd(c::accept(borrowed_fd(sockfd), null_mut(), null_mut()))?
+            }
+            Err(err) => return Err(err),
+        };
+        ensure_sylixos_socket_flags(owned_fd.as_fd(), flags, true)?;
+        return Ok(owned_fd);
+    }
+    #[cfg(not(target_os = "sylixos"))]
     unsafe {
         let owned_fd = ret_owned_fd(c::accept4(
             borrowed_fd(sockfd),
@@ -312,6 +385,8 @@ pub(crate) fn acceptfrom(sockfd: BorrowedFd<'_>) -> io::Result<(OwnedFd, Option<
             addr.storage.as_mut_ptr().cast::<c::sockaddr>(),
             &mut addr.len,
         ))?;
+        #[cfg(target_os = "sylixos")]
+        ensure_sylixos_socket_flags(owned_fd.as_fd(), SocketFlags::empty(), true)?;
         Ok((owned_fd, addr.into_any_option()))
     }
 }
@@ -331,6 +406,27 @@ pub(crate) fn acceptfrom_with(
     sockfd: BorrowedFd<'_>,
     flags: SocketFlags,
 ) -> io::Result<(OwnedFd, Option<SocketAddrAny>)> {
+    #[cfg(target_os = "sylixos")]
+    unsafe {
+        let mut addr = SocketAddrBuf::new();
+        let owned_fd = match ret_owned_fd(c::accept4(
+            borrowed_fd(sockfd),
+            addr.storage.as_mut_ptr().cast::<c::sockaddr>(),
+            &mut addr.len,
+            flags.bits() as c::c_int,
+        )) {
+            Ok(fd) => fd,
+            Err(io::Errno::NOSYS) | Err(io::Errno::INVAL) => ret_owned_fd(c::accept(
+                borrowed_fd(sockfd),
+                addr.storage.as_mut_ptr().cast::<c::sockaddr>(),
+                &mut addr.len,
+            ))?,
+            Err(err) => return Err(err),
+        };
+        ensure_sylixos_socket_flags(owned_fd.as_fd(), flags, true)?;
+        return Ok((owned_fd, addr.into_any_option()));
+    }
+    #[cfg(not(target_os = "sylixos"))]
     unsafe {
         let mut addr = SocketAddrBuf::new();
         let owned_fd = ret_owned_fd(c::accept4(
@@ -419,6 +515,34 @@ pub(crate) fn socketpair(
         Some(p) => p.0.get(),
         None => 0,
     };
+    #[cfg(target_os = "sylixos")]
+    unsafe {
+        let mut fds = MaybeUninit::<[OwnedFd; 2]>::uninit();
+        let flag_bits = flags & (SocketFlags::NONBLOCK | SocketFlags::CLOEXEC);
+        match ret(c::socketpair(
+            c::c_int::from(domain.0),
+            (type_.0 | flags.bits()) as c::c_int,
+            raw_protocol as c::c_int,
+            fds.as_mut_ptr().cast::<c::c_int>(),
+        )) {
+            Ok(()) => {}
+            Err(io::Errno::INVAL) if !flag_bits.is_empty() => {
+                ret(c::socketpair(
+                    c::c_int::from(domain.0),
+                    (type_.0 | (flags.bits() & !flag_bits.bits())) as c::c_int,
+                    raw_protocol as c::c_int,
+                    fds.as_mut_ptr().cast::<c::c_int>(),
+                ))?;
+            }
+            Err(err) => return Err(err),
+        }
+
+        let [fd0, fd1] = fds.assume_init();
+        ensure_sylixos_socket_flags(fd0.as_fd(), flag_bits, false)?;
+        ensure_sylixos_socket_flags(fd1.as_fd(), flag_bits, false)?;
+        return Ok((fd0, fd1));
+    }
+    #[cfg(not(target_os = "sylixos"))]
     unsafe {
         let mut fds = MaybeUninit::<[OwnedFd; 2]>::uninit();
         ret(c::socketpair(

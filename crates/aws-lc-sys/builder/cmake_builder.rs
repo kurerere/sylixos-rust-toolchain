@@ -401,6 +401,9 @@ impl CmakeBuilder {
         if target_os() == "sylixos" {
             cmake_cfg.define("CMAKE_SYSTEM_NAME", "SylixOS");
             cmake_cfg.cflag("-DOPENSSL_SYLIXOS=1");
+            if target_arch() == "aarch64" {
+                cmake_cfg.cflag("-mno-outline-atomics");
+            }
         }
 
         cmake_cfg

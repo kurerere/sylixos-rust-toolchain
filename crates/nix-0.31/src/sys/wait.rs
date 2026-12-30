@@ -131,16 +131,28 @@ impl WaitStatus {
     }
 }
 
+#[cfg(not(target_os = "sylixos"))]
 fn exited(status: i32) -> bool {
     libc::WIFEXITED(status)
+}
+
+#[cfg(target_os = "sylixos")]
+fn exited(status: i32) -> bool {
+    !libc::WIFSTOPPED(status) && libc::WIFEXITED(status)
 }
 
 fn exit_status(status: i32) -> i32 {
     libc::WEXITSTATUS(status)
 }
 
+#[cfg(not(target_os = "sylixos"))]
 fn signaled(status: i32) -> bool {
     libc::WIFSIGNALED(status)
+}
+
+#[cfg(target_os = "sylixos")]
+fn signaled(status: i32) -> bool {
+    !libc::WIFSTOPPED(status) && libc::WIFSIGNALED(status)
 }
 
 fn term_signal(status: i32) -> Result<Signal> {

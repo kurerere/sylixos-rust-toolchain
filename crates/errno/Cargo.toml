@@ -64,4 +64,4 @@ features = [
 [lints.rust.unexpected_cfgs]
 level = "warn"
 priority = 0
-check-cfg = ['cfg(target_os, values("cygwin"))']
+check-cfg = ['cfg(target_os, values("cygwin"))', 'cfg(target_os, values("sylixos"))']

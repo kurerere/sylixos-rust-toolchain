@@ -10,7 +10,24 @@ pub(crate) fn WIFCONTINUED(_status: c::c_int) -> bool {
     false
 }
 
-pub(crate) use c::{WEXITSTATUS, WIFEXITED, WIFSIGNALED, WIFSTOPPED, WNOHANG, WSTOPSIG, WTERMSIG};
+pub(crate) use c::{WEXITSTATUS, WIFSTOPPED, WNOHANG, WSTOPSIG, WTERMSIG};
+
+#[cfg(not(target_os = "sylixos"))]
+pub(crate) use c::{WIFEXITED, WIFSIGNALED};
+
+#[cfg(target_os = "sylixos")]
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) fn WIFEXITED(status: c::c_int) -> bool {
+    !c::WIFSTOPPED(status) && c::WIFEXITED(status)
+}
+
+#[cfg(target_os = "sylixos")]
+#[allow(non_snake_case)]
+#[inline]
+pub(crate) fn WIFSIGNALED(status: c::c_int) -> bool {
+    !c::WIFSTOPPED(status) && c::WIFSIGNALED(status)
+}
 
 #[cfg(not(target_os = "horizon"))]
 pub(crate) use c::{WCONTINUED, WUNTRACED};

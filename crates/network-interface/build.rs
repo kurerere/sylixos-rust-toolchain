@@ -1,4 +1,5 @@
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
     #[cfg(any(
         target_os = "macos",
         target_os = "ios",

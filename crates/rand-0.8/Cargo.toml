@@ -111,3 +111,7 @@ version = "1.0.99"
 version = "0.2.22"
 optional = true
 default-features = false
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(target_os, values("sylixos"))']

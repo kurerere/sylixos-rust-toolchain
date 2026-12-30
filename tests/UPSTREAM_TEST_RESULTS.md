@@ -37,9 +37,9 @@
 1. **`crates/libc` ABI 与符号补齐**：修正 `nl_item` 为 `c_long`；为 `kill`/`sigqueue`/`fgets` 补齐 64 位 ABI 内部包装；补充 `pthread_atfork` 声明；为 `ecs365` 缺失的 `ttyname_r` 建立基线豁免。
 2. **内存最小对齐（`rust/library/std/src/sys/alloc/mod.rs`）**：SylixOS 应用堆 `ptmalloc3` 硬编码 `MALLOC_ALIGNMENT = 8`，原 `aarch64` 分支 `MIN_ALIGN = 16` 导致 16B 对齐请求（`u128`、`BTreeMap` 节点、`signal-hook-registry` 等）走 `malloc` 触发未对齐 UB（3.9.0 基线累计命中 46 例失败）。将 `target_os = "sylixos"` 归入 `MIN_ALIGN = 8` 后，所有 `align >= 16` 请求统一走 `posix_memalign` 与 `realloc_fallback`。
 3. **伽马函数域错误与 `errno` 保护（`rust/library/std/src/sys/cmath.rs`）**：SylixOS GCC 静态 Newlib `libm.a` 的 `e_tgamma.o`/`ef_tgamma.o` 未对负整数与 `-inf` 返 `NaN`，且 `wf_tgamma.o` 对有限输入误写 `errno = ERANGE`。在 `std/src/sys/cmath.rs` 为 `sylixos` 包装 `tgamma`/`tgammaf`（拦截 `-inf` 与负整数返 `NaN`，保留 `±0.0 -> ±inf`，`tgammaf` 经 `tgamma(n as f64) as f32` 计算）。
-4. **退出状态字信号污染还原（`rust/library/std/src/sys/process/unix/sylixos.rs`、`tools/sylixos-test-runner.py`）**：SylixOS `LW_VPROC_EXIT_FORCE` 清理子线程产生 `0x09XX`，非主线程调 `exit(code)` 经 `sigqueue(..., SIGTERM, code)` 产生 `0x0fXX`，而真实外部 `kill -KILL`/`kill -TERM` 低字节恒为 `0x01`（`0x0901`/`0x0f01`）。扩展 `ExitStatus` 与 runner 还原 `0x0900`/`0x0902..=0x09ff` 与 `0x0f00`/`0x0f02..=0x0fff`，保留 `0x0901`/`0x0f01` 真实信号语义。
+4. **退出状态字信号污染还原（`rust/library/std/src/sys/process/unix/sylixos.rs`）**：SylixOS `LW_VPROC_EXIT_FORCE` 清理子线程产生 `0x09XX`，非主线程调 `exit(code)` 经 `sigqueue(..., SIGTERM, code)` 产生 `0x0fXX`，而真实外部 `kill -KILL`/`kill -TERM` 低字节恒为 `0x01`（`0x0901`/`0x0f01`）。扩展 `ExitStatus` 还原 `0x0900`/`0x0902..=0x09ff` 与 `0x0f00`/`0x0f02..=0x0fff`，保留 `0x0901`/`0x0f01` 真实信号语义；板端 `0x0fXX` 状态字还原原由 `tools/sylixos-test-runner.py` 兜底，commit `100fd39` 后已迁由 `sydb` 原生接管。
 5. **`mio` poll 批量上限与防饥饿（`crates/mio/src/sys/unix/selector/poll.rs`）**：删除无视调用方容量的 `events.reserve(num_fd_events)`，前置 `max_events == 0` 早返回，引入 `next_poll_idx` 对连续 `poll_fds` 做环形轮转扫描，并保持未输出就绪 fd 的关注掩码与延迟关闭状态以保证下次 `poll` 可见。
-6. **板端测试执行器稳定性加固（`tools/sylixos-test-runner.py`）**：失败二分阶段若用户未指定 `--test-threads` 自动追加 `--test-threads=1`，避免多线程并发 `abort()` 触发不可杀 `STAT=SEM, SAFE=YES` 残留；超时强杀后若检测到仍有存活进程引用远端 ELF，保留该 ELF 不 `unlink` 并告警，防止 ramfs 复用 `st_ino` 命中 `LW_LD_VMSAFE_SHARE` 污染后续上传的二进制。
+6. **板端测试执行器稳定性加固（`tools/sylixos-test-runner.py`）**：失败二分阶段若用户未指定 `--test-threads` 自动追加 `--test-threads=1`，避免多线程并发 `abort()` 触发不可杀 `STAT=SEM, SAFE=YES` 残留；超时强杀后的活跃映射检测与防误删保护原由 `tools/sylixos-test-runner.py` 兜底，防止 ramfs 复用 `st_ino` 命中 `LW_LD_VMSAFE_SHARE` 污染后续上传的二进制，commit `100fd39` 后已迁由 `sydb` 原生接管。
 
 ### 双板 FAIL -> PASS 回归与边界探针结果
 
@@ -56,7 +56,7 @@
 | `lib:tokio` `busy_turn_takes_busy_batch` + `does_not_register_signal_if_queue_empty` | 修复 5 + 2 | 2/2 PASS | 2/2 PASS |
 | `tokio` `test:process_stdin_shutdown` | 修复 4 + 2 | 4/4 PASS | 4/4 PASS |
 | `tokio` 7 个 `signal_*` ELF | 修复 2 | 7/7 PASS | 7/7 PASS |
-| `tokio` `test:rt_local`（含 `test_spawn_local_panic` `0x0f32`） | 修复 4（runner） | 9/9 PASS（`client`/`cli`/`log_stream`） | 9/9 PASS |
+| `tokio` `test:rt_local`（含 `test_spawn_local_panic` `0x0f32`） | 修复 4（`sydb`） | 9/9 PASS（`client`/`cli`/`log_stream`） | 9/9 PASS |
 
 专项边界探针 `fix-boundary-probe` 覆盖明细：
 - 对齐矩阵：`align ∈ {1,2,4,8,16,32,64,4096,131072}` × `size ∈ {1,7,16,64,4096,163840}` 在主 arena 与 6 并发子线程非主 arena 下执行 `alloc`/`alloc_zeroed`/`realloc`（含跨 128 KiB mmap 阈值扩缩容）/`dealloc`，逐次校验对齐与字节保真。
@@ -162,3 +162,25 @@
 | 本地 HTTPS (TLS 1.3 + `h2`) | `--verify=<ca.pem> --http-version=2`、`SSL_CERT_FILE=<ca.pem>` 走 `rustls-native-certs`、无 CA 校验按预期拒连（`rc=1`） | 3/3 PASS | 3/3 PASS |
 | 认证与网卡绑定 | `--auth-type=basic`、`--auth-type=digest`（RFC 2617 MD5 `qop="auth"` 验证 `rand-0.8` 零 panic）、`--interface <ifname>`（验证 `network-interface` 绑定） | 3/3 PASS | 3/3 PASS |
 | 公网 HTTPS 与纯 `native-roots` | `https://example.com`（`HTTP/2.0 200 OK`）、`https://www.baidu.com`（`HTTP/1.1 200 OK`），以及显式排除 `webpki-roots` 的 `native-roots-probe`（`reqwest 0.12.28` 仅启 `rustls-tls-native-roots,http2`）在默认环境与进程内清空 `SSL_CERT_FILE`/`SSL_CERT_DIR` 两种场景均返 `HTTP/2.0 200 OK` | 4/4 PASS | 4/4 PASS |
+
+## 审查修复与 `aws-lc-sys` RK3588（SylixOS 3.9.0 ECS）回归验收
+
+本轮完成双基线 `ttyname_r` 包装、`std`/`rustix`/`nix`/`socket2`/`cc`/`aws-lc-sys` 根因修复、`unexpected_cfgs` 宿主机 `check-cfg` 补齐（含 `getrandom-0.3`/`0.4`）与工具脚本增强后，在 RK3588（SylixOS 3.9.0 ECS，`VPROC_EXIT_FORCE=0`）上完成离线校验与板端实测回归。
+
+### 离线校验结果
+
+| 校验项 | 结果 | 关键指标 |
+|---|---|---|
+| `tools/abi-probe/run.py` | PASS | `ecs365`：`rodata=3923 layout_err=0 sig_err=0 (fns=445, shims=3, statics=2) dyn_err=0 (syms=8669) audited=1539/1539 (100.0%, auto=97.4%)`；`ecs390`：`rodata=3952 layout_err=0 sig_err=0 (fns=445, shims=3, statics=2) dyn_err=0 (syms=9215) audited=1539/1539 (100.0%, auto=97.79%)` |
+| `tools/check-repo.py --require-dist` | PASS | 全部引用 `target_os = "sylixos"` 的补丁 crate 宿主机检查 0 错 0 `unexpected_cfgs` 警告，`patches/` 与 `dist/`（`libc`/`std`/`aarch64-sylixos-rust-ld`）同步一致 |
+| `SYLIXOS_CC` 独立工具链探针（`cc-probe`） | PASS | 移除 PATH 中的官方工具链目录并通过符号链接设置 `SYLIXOS_CC`，`-Werror -Wconversion` 下编译 `<stdatomic.h>` + `<regex.h>`（耗时 1.87s）；双基线 `check-elf.py` PASS（`needed=['libvpmpdm.so', 'libcextern.so']`，`baseline_syms=8647`，0 `PT_TLS`，0 outline atomics） |
+| `aws-lc-sys`（`cc_builder`） | PASS | 双基线 `check-elf.py` PASS（`needed=['libvpmpdm.so', 'libcextern.so']`，`baseline_syms=8647`，0 `PT_TLS`，0 outline atomics）；`AWS_LC_SYS_CMAKE_BUILDER=1` 因宿主机 `PATH` 未安装 `cmake` 跳过 |
+
+### RK3588（SylixOS 3.9.0 ECS）板端实测
+
+| 测试项 | 结果 | 覆盖内容 |
+|---|---|---|
+| `verify-probe`（10 组探针 + `--exec-test`） | PASS | `aws-lc-sys`：`CRYPTO_library_init()`、`RAND_bytes`、SHA-256（`""`/`"abc"`）、AES-256-GCM 加解密往返、4 线程 × 64 次并发 `RAND_bytes` + SHA-256；`libc::ttyname_r`：空指针/零长度返 `EINVAL (22)`、非法 fd/pipe/`/dev/null` 返 `ENOTTY (25)` 及 `ecs365`/`ecs390` 返回解码单测；`WaitStatus`（`nix-0.32`/`rustix`）：`0x110000` -> `Stopped(SIGSTOP)`（`exited()==false`）、`0x002a` -> `Exited(42)`、`0x0901` -> `Signaled(SIGKILL)`；`Command::spawn`：129 argv/129 envp 返 `E2BIG`、120 argv 执行 `/usr/local/bin/wc /dev/null ...` 退出码 0；`Command::exec`（含 30s 休眠后台线程，`VPROC_EXIT_FORCE=0`）干净退出（`0 0 0 /dev/null`）；`canonicalize`：`chdir` 进入符号链接目录后相对路径正确展开为真实路径；`std::os::unix::net` 握手与 `local_addr`；`socket2` `accept()`/`accept4(0)` 清除继承 `O_NONBLOCK`、`accept4(SOCK_NONBLOCK\|SOCK_CLOEXEC)` 置双标志；`rustix` `socket_with`/`socketpair`/`pipe_with`/`eventfd`/`accept`/`acceptfrom`/`accept_with`/`acceptfrom_with`；`nix-0.32` `pipe2`/`socket`/`socketpair`/`accept4` 与 `termios` 标志位（`ONLCR`/`OCRNL`/`ONOCR`/`ONLRET`/`TOSTOP`/`FLUSHO`/`PENDIN`/`NOFLSH`/`IMAXBEL`，非 tty stdin）；`cc` `<stdatomic.h>` `atomic_fetch_add=42` + `<regex.h>` 匹配/不匹配（独立 `cc-probe` 亦输出 `cc-probe OK`） |
+| `crates/nix-0.32 --lib --all-features` | **14/14 PASS** | `-Zpanic_abort_tests`、`--test-threads=1`，双基线 `check-elf.py` PASS，`finished in 0.04s` |
+
+测后核查：板端 `/tmp` 临时目录清空、`ps` 无孤儿测试进程、`VPROC_EXIT_FORCE=0`。

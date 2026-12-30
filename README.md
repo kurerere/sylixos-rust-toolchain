@@ -26,18 +26,18 @@ export SYLIXOS_BASE=/path/to/sylixos-base
 cargo +sylixos build --target aarch64-unknown-sylixos --release
 ```
 
-包含 `libc` 在内的全部 26 个补丁 crate 均位于 `crates/` 并统一在 `crates/patch-crates-io.toml` 注册。外部项目可通过本地路径或单一 Git 仓库 URL 直接在 `[patch.crates-io]` 引用（`aarch64-sylixos-elf-gcc` 不在默认位置时设置 `SYLIXOS_CC`）：
+包含 `libc` 在内的全部 26 个补丁 crate 均位于 `crates/` 并统一在 `crates/patch-crates-io.toml` 注册。外部项目可通过本地路径或单一 Git 仓库 URL 直接在 `[patch.crates-io]` 引用（发布正式 tag 后建议固定到对应 tag，也可用本地 `path`；`aarch64-sylixos-elf-gcc` 不在默认位置时设置 `SYLIXOS_CC`）：
 
 ```toml
 [patch.crates-io]
-libc = { git = "https://github.com/kurerere/sylixos-rust-toolchain", tag = "v1.100.1-sylixos.1" }
-mio = { git = "https://github.com/kurerere/sylixos-rust-toolchain", tag = "v1.100.1-sylixos.1" }
-tokio = { git = "https://github.com/kurerere/sylixos-rust-toolchain", tag = "v1.100.1-sylixos.1" }
+libc = { git = "https://github.com/kurerere/sylixos-rust-toolchain", branch = "master" }
+mio = { git = "https://github.com/kurerere/sylixos-rust-toolchain", branch = "master" }
+tokio = { git = "https://github.com/kurerere/sylixos-rust-toolchain", branch = "master" }
 ```
 
 ### 补丁 Crate 清单与要点
 
-- **基础与运行时**：`libc`（0.2.192）、`cc`（1.16.0）、`errno`（0.3.15）、`getrandom-0.2`（0.2.15）/ `getrandom-0.3`（0.3.3）/ `getrandom-0.4`（0.4.4）、`parking_lot_core`（0.9.12）、`num_cpus`（1.17.0）、`memmap2`（0.9.12）、`terminal_size`（0.4.4）、`walkdir`（3.1.1）。
+- **基础与运行时**：`libc`（0.2.192）、`cc`（1.16.0，统一传入 `-mno-outline-atomics`、对 SylixOS 基线头文件含 `libcextern/libcextern/include` 使用 `-isystem`，并支持 `SYLIXOS_CC` 环境变量定位编译器与配套 binutils）、`errno`（0.3.15）、`getrandom-0.2`（0.2.15）/ `getrandom-0.3`（0.3.3）/ `getrandom-0.4`（0.4.4）、`parking_lot_core`（0.9.12）、`num_cpus`（1.17.0）、`memmap2`（0.9.12）、`terminal_size`（0.4.4）、`walkdir`（3.1.1）。
 - **网络、异步与加密**：`socket2`（0.6.7）、`mio`（1.2.6）、`tokio`（1.55.1）、`ring`（0.17.14）、`if-addrs`（0.16.0）。
 - **系统接口（双基线非 `*at` 策略）**：`rustix`（1.1.7，`use-libc` 后端）、`nix-0.30`（0.30.1）/ `nix-0.31`（0.31.4）/ `nix-0.32`（0.32.0）、`faccess`（0.2.4）。严格遵循 `ecs365` / `ecs390` 双基线导出交集，裁剪仅 `ecs390` 存在的 `*at`/`AT_*` 族接口以保证产物跨版本可加载；对齐 BSD `sockaddr*` 长度字段（含 `SockaddrLike::len()`）、无 `d_ino` 的 `dirent` 及 `termios` 布局。
 - **TLS、随机源、网卡与命令行批处理**：
@@ -104,10 +104,10 @@ cargo +sylixos test --target aarch64-unknown-sylixos -- --test-threads=1
 - **带 `std` 的 `cdylib` 禁 `dlclose`**：含 `std` 全局状态与模拟 TLS，可 `dlopen`/`dlsym`，运行期禁止 `dlclose`。
 - **`AF_UNIX` 行为差异**：`AF_UNIX SOCK_STREAM` 的 `connect()` 同步阻塞等待对端 `accept()` 握手；`MSG_PEEK`、`shutdown(SHUT_WR)` 半关闭读缓冲、`SO_PEERCRED`、非阻塞 `SOCK_DGRAM` 写满返回值及 `readv`（`std` 已回退 `default_read_vectored`）与 Linux 存在内核差异。
 - **lwIP 与 `poll` 边界**：不支持 `SO_REUSEPORT`；`SO_SNDBUF` 不可动态缩小；connected UDP 不上报 ICMP Port Unreachable；无 `POLLRDHUP`/`EPOLLRDHUP`（TCP/UDS 对端半关闭不会触发 `is_read_closed()`）。
-- **`VPROC_EXIT_FORCE=0` 与进程退出**：`VPROC_EXIT_FORCE` 为 TShell 变量而非进程环境变量；默认 `0` 下，`main` 返回或未接管 `SIGTERM` 均不强制终止后台工作线程，主线程会阻塞等待，服务须显式处理 `SIGTERM` 并在退出前关闭运行时与工作线程。非主线程调用 `exit(1)` 时内核状态字为 `0x0f01`，与外部真实 `kill -TERM` 无法区分（`exit(N != 1)` 均已在 `std` 正确还原退出码）。
+- **`VPROC_EXIT_FORCE=0` 与进程退出**：`VPROC_EXIT_FORCE` 为 TShell 变量而非进程环境变量；默认 `0` 下，`main` 返回或未接管 `SIGTERM` 均不强制终止后台工作线程，主线程会阻塞等待，服务须显式处理 `SIGTERM` 并在退出前关闭运行时与工作线程。多线程 Rust 进程中主线程调用 `std::process::exit(1)` 会因 `LW_VPROC_EXIT_FORCE` 清理子线程产生 `0x0901`（与外部 `kill -9` 无法区分），非主线程调用 `exit(1)` 则产生 `0x0f01`（与外部 `kill -TERM` 无法区分）；`exit(N != 1)` 均已在 `std` 正确还原退出码。
 - **多线程并发 `abort()` 与测试并发度**：目标采用 `panic=abort`，板端多线程并发触发 `abort()` 或超时强杀高并发进程时可能出现不可杀内核安全区阻塞线程；跑包含 `catch_unwind` 或高并发压测的测试二进制建议传 `--test-threads=1`（`sylixos-test-runner.py` 在失败二分阶段默认自动追加）。
-- **无 `fork()`、`pre_exec`、`mkfifo` 与 `pthread_atfork`**：`fork()`、`pthread_atfork()`、`mkfifo()` 均返回 `ENOSYS`；`Command` 基于 `posix_spawn`，`CommandExt::pre_exec` 返回 `ErrorKind::Unsupported`；依赖 `pthread_atfork` 的 `rand 0.8` 已在 `crates/rand-0.8` 提供规避补丁。
-- **`sysconf(_SC_ARG_MAX)` 与 `posix_spawn` 参数上限**：SylixOS `sysconf(_SC_ARG_MAX)` 返回 `64`（`LW_CFG_SHELL_MAX_KEYWORDLEN`），且 `posix_spawn` 参数解析受 `LW_CFG_SHELL_MAX_PARAMNUM=128` 截断限制；批量拼装外部命令参数时应使用 `crates/argmax` 补丁或将单批 `argv` 个数控制在 120 以内。
+- **无 `fork()`、`pre_exec`、`mkfifo` 与 `pthread_atfork`**：`fork()`、`pthread_atfork()`、`mkfifo()` 均返回 `ENOSYS`；`Command` 基于 `posix_spawn`，`CommandExt::pre_exec` 返回 `ErrorKind::Unsupported`，`Command::exec` 退出前会先设置 `LW_VPROC_EXIT_FORCE`；依赖 `pthread_atfork` 的 `rand 0.8` 已在 `crates/rand-0.8` 提供规避补丁。
+- **`sysconf(_SC_ARG_MAX)` 与 `posix_spawn` 参数上限**：SylixOS `sysconf(_SC_ARG_MAX)` 返回 `64`（`LW_CFG_SHELL_MAX_KEYWORDLEN`），且 `posix_spawn` 参数解析受 `LW_CFG_SHELL_MAX_PARAMNUM=128` 截断限制；`std::process::Command::spawn` 已前置检查 `argv`/`envp` 数量（`> 128` 返回 `E2BIG`），批量拼装外部命令参数时应使用 `crates/argmax` 补丁或将单批 `argv` 个数控制在 120 以内。
 
 ## 许可证
 

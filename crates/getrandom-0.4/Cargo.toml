@@ -168,4 +168,5 @@ check-cfg = [
     'cfg(target_os, values("cygwin"))',
     'cfg(target_os, values("motor"))',
     'cfg(target_os, values("qnx"))',
+    'cfg(target_os, values("sylixos"))',
 ]

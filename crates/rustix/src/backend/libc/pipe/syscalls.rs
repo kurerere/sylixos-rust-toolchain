@@ -1,5 +1,9 @@
 use crate::backend::c;
 use crate::backend::conv::ret;
+#[cfg(target_os = "sylixos")]
+use crate::backend::conv::{borrowed_fd, ret_c_int};
+#[cfg(target_os = "sylixos")]
+use crate::fd::AsFd as _;
 use crate::fd::OwnedFd;
 use crate::io;
 #[cfg(not(any(
@@ -50,6 +54,27 @@ pub(crate) fn pipe_with(flags: PipeFlags) -> io::Result<(OwnedFd, OwnedFd)> {
             bitflags_bits!(flags),
         ))?;
         let [p0, p1] = result.assume_init();
+        #[cfg(target_os = "sylixos")]
+        {
+            let want_nonblock = flags.contains(PipeFlags::NONBLOCK);
+            let want_cloexec = flags.contains(PipeFlags::CLOEXEC);
+            if want_nonblock || want_cloexec {
+                for fd in [borrowed_fd(p0.as_fd()), borrowed_fd(p1.as_fd())] {
+                    if want_nonblock {
+                        let cur = ret_c_int(c::fcntl(fd, c::F_GETFL))?;
+                        if (cur & c::O_NONBLOCK) == 0 {
+                            ret_c_int(c::fcntl(fd, c::F_SETFL, cur | c::O_NONBLOCK))?;
+                        }
+                    }
+                    if want_cloexec {
+                        let cur = ret_c_int(c::fcntl(fd, c::F_GETFD))?;
+                        if (cur & c::FD_CLOEXEC) == 0 {
+                            ret_c_int(c::fcntl(fd, c::F_SETFD, cur | c::FD_CLOEXEC))?;
+                        }
+                    }
+                }
+            }
+        }
         Ok((p0, p1))
     }
 }

@@ -33,6 +33,7 @@ DENY_UNEXPECTED_CFGS_RE = re.compile(
     r"^\s*#!\[\s*deny\s*\([^]]*\bunexpected_cfgs\b[^]]*\)\s*\]",
     re.MULTILINE,
 )
+SYLIXOS_CFG_RE = re.compile(r'target_os\s*=\s*"sylixos"')
 HOST_CHECK_CORE_CRATES = (
     "libc",
     "rustix",
@@ -45,6 +46,10 @@ SYLIXOS_TARGET_NAME = "aarch64-unknown-sylixos"
 DIST_TOOLCHAIN_REL = Path("dist") / "sylixos-rust-toolchain-aarch64"
 DIST_RUST_LIB_REL = DIST_TOOLCHAIN_REL / "lib" / "rustlib" / "src" / "rust" / "library"
 DIST_LIBC_REL = DIST_RUST_LIB_REL / "libc"
+DIST_STD_REL = DIST_RUST_LIB_REL / "std"
+SRC_STD_REL = Path("rust") / "library" / "std"
+DIST_LD_REL = DIST_TOOLCHAIN_REL / "bin" / "aarch64-sylixos-rust-ld"
+SRC_LD_REL = Path("tools") / "aarch64-sylixos-rust-ld"
 OFFLINE_MISSING_TOKENS = (
     "failed to download",
     "no matching package named",
@@ -105,19 +110,26 @@ def check_patch_manifest(root: Path, errors: list[str]) -> None:
         errors.append("top-level libc/ directory is obsolete; use crates/libc/")
 
 
+def read_base_revs(revs_file: Path) -> dict[str, str]:
+    kv: dict[str, str] = {}
+    if not revs_file.is_file():
+        return kv
+    for line in revs_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if not s or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        kv[k.strip()] = v.strip()
+    return kv
+
+
 def check_patches_metadata(root: Path, errors: list[str]) -> None:
     patches_dir = root / "patches"
     revs_file = patches_dir / "BASE_REVS.txt"
     if not revs_file.is_file():
         errors.append("missing patches/BASE_REVS.txt; record upstream commit SHAs there")
     else:
-        kv: dict[str, str] = {}
-        for line in revs_file.read_text(encoding="utf-8", errors="replace").splitlines():
-            s = line.strip()
-            if not s or "=" not in s:
-                continue
-            k, v = s.split("=", 1)
-            kv[k.strip()] = v.strip()
+        kv = read_base_revs(revs_file)
         for key in REQUIRED_BASE_REV_KEYS:
             if not kv.get(key):
                 errors.append(
@@ -130,6 +142,189 @@ def check_patches_metadata(root: Path, errors: list[str]) -> None:
         if not p.is_file() or p.stat().st_size == 0:
             errors.append(
                 f"patches/{fname}: missing or empty patch file; regenerate from upstream base"
+            )
+
+
+def is_git_worktree(repo_dir: Path) -> bool:
+    if not repo_dir.is_dir():
+        return False
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(repo_dir), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0 and res.stdout.strip() == "true"
+
+
+def parse_numstat_paths(data: bytes) -> set[str]:
+    out: set[str] = set()
+    parts = data.split(b"\0")
+    idx = 0
+    while idx < len(parts):
+        rec = parts[idx]
+        if not rec:
+            idx += 1
+            continue
+        fields = rec.split(b"\t", 2)
+        if len(fields) == 3 and fields[2]:
+            out.add(fields[2].decode("utf-8", errors="surrogateescape"))
+            idx += 1
+        else:
+            idx += 2
+            if idx < len(parts) and parts[idx]:
+                out.add(parts[idx].decode("utf-8", errors="surrogateescape"))
+            idx += 1
+    return out
+
+
+def diff_repo_patch(
+    repo_dir: Path, exclude_submodule: str, tmp_dir: Path, name: str
+) -> tuple[bytes, set[str]]:
+    git_dir = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "--absolute-git-dir"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    tmp_index = tmp_dir / f"{name}.index"
+    tmp_obj_dir = tmp_dir / f"{name}.objects"
+    tmp_obj_dir.mkdir(exist_ok=True)
+    env = os.environ.copy()
+    env["GIT_INDEX_FILE"] = str(tmp_index)
+    env["GIT_OBJECT_DIRECTORY"] = str(tmp_obj_dir)
+    env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(Path(git_dir) / "objects")
+
+    subprocess.run(["git", "-C", str(repo_dir), "read-tree", "HEAD"], env=env, check=True)
+
+    excl_args = ["--", f":!{exclude_submodule}"] if exclude_submodule else []
+    diff_names = subprocess.run(
+        ["git", "-C", str(repo_dir), "diff", "--name-only", "-z", "HEAD", *excl_args],
+        capture_output=True,
+        check=True,
+    ).stdout
+    other_names = subprocess.run(
+        ["git", "-C", str(repo_dir), "ls-files", "--others", "--exclude-standard", "-z", *excl_args],
+        capture_output=True,
+        check=True,
+    ).stdout
+
+    excl_bytes = exclude_submodule.encode("utf-8")
+    excl_prefix = (exclude_submodule + "/").encode("utf-8")
+    uniq_items: list[bytes] = []
+    seen: set[bytes] = set()
+    for raw in (diff_names + other_names).split(b"\0"):
+        if not raw:
+            continue
+        if exclude_submodule and (raw == excl_bytes or raw.startswith(excl_prefix)):
+            continue
+        if raw not in seen:
+            seen.add(raw)
+            uniq_items.append(raw)
+
+    if uniq_items:
+        uniq_file = tmp_dir / f"{name}.files"
+        uniq_file.write_bytes(b"\0".join(uniq_items) + b"\0")
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo_dir),
+                "add",
+                "-A",
+                f"--pathspec-from-file={uniq_file}",
+                "--pathspec-file-nul",
+            ],
+            env=env,
+            check=True,
+        )
+
+    patch_bytes = subprocess.run(
+        ["git", "-C", str(repo_dir), "diff", "--cached", "--binary", "HEAD", *excl_args],
+        env=env,
+        capture_output=True,
+        check=True,
+    ).stdout
+    changed = {item.decode("utf-8", errors="surrogateescape") for item in uniq_items}
+    return patch_bytes, changed
+
+
+def check_patches_sync(root: Path, errors: list[str]) -> None:
+    patches_dir = root / "patches"
+    kv = read_base_revs(patches_dir / "BASE_REVS.txt")
+    targets = (
+        ("rust", root / "rust", patches_dir / "rust.patch", "rust_rev", "library/backtrace"),
+        ("backtrace", root / "rust" / "library" / "backtrace", patches_dir / "backtrace.patch", "backtrace_rev", ""),
+    )
+
+    with tempfile.TemporaryDirectory(prefix="sylixos-patch-check-") as td:
+        td_path = Path(td)
+        for name, repo_dir, patch_file, rev_key, excl in targets:
+            if not is_git_worktree(repo_dir) or not patch_file.is_file():
+                continue
+            expected_rev = kv.get(rev_key, "")
+            head_res = subprocess.run(
+                ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            if head_res.returncode != 0:
+                errors.append(
+                    f"patches/{patch_file.name}: failed to read HEAD of {rel_str(root, repo_dir)}"
+                )
+                continue
+            actual_rev = head_res.stdout.strip()
+            if expected_rev and actual_rev != expected_rev:
+                errors.append(
+                    f"patches/{patch_file.name}: {rel_str(root, repo_dir)} HEAD ({actual_rev}) != "
+                    f"BASE_REVS {rev_key} ({expected_rev})"
+                )
+                continue
+
+            try:
+                actual_patch, actual_files = diff_repo_patch(repo_dir, excl, td_path, name)
+            except (OSError, subprocess.SubprocessError) as exc:
+                errors.append(
+                    f"patches/{patch_file.name}: failed to compute working tree diff ({exc})"
+                )
+                continue
+
+            if actual_patch.startswith(b"Subproject commit ") or b"\nSubproject commit " in actual_patch:
+                errors.append(
+                    f"patches/{patch_file.name}: working tree diff contains forbidden Subproject commit entry"
+                )
+                continue
+
+            expected_patch = patch_file.read_bytes()
+            if actual_patch == expected_patch:
+                continue
+
+            numstat_res = subprocess.run(
+                ["git", "-C", str(repo_dir), "apply", "--numstat", "-z", str(patch_file)],
+                capture_output=True,
+            )
+            if numstat_res.returncode == 0:
+                patch_files = parse_numstat_paths(numstat_res.stdout)
+                only_live = sorted(actual_files - patch_files)
+                only_patch = sorted(patch_files - actual_files)
+                parts: list[str] = []
+                if only_live:
+                    parts.append(f"only in working tree: {', '.join(only_live[:10])}")
+                if only_patch:
+                    parts.append(f"only in patch: {', '.join(only_patch[:10])}")
+                if parts:
+                    errors.append(
+                        f"patches/{patch_file.name}: out of sync with {rel_str(root, repo_dir)} "
+                        f"({'; '.join(parts)}); run tools/export-patches.sh"
+                    )
+                    continue
+            errors.append(
+                f"patches/{patch_file.name}: content differs from {rel_str(root, repo_dir)} "
+                "working tree diff; run tools/export-patches.sh"
             )
 
 
@@ -312,7 +507,7 @@ def iter_policy_files(root: Path) -> list[Path]:
             rel_parts = p.relative_to(crates_dir).parts
             if "target" in rel_parts or "__pycache__" in rel_parts:
                 continue
-            if p.name == "sylixos.rs" or "sylixos" in rel_parts[:-1]:
+            if p.name.startswith("sylixos") or "sylixos" in rel_parts[:-1]:
                 files.append(p)
     for extra in (root / "crates" / "patch-crates-io.toml", root / "README.md"):
         if extra.is_file():
@@ -610,11 +805,31 @@ def crate_denies_unexpected_cfgs(crate_dir: Path) -> bool:
     return False
 
 
+def crate_uses_sylixos_cfg(crate_dir: Path) -> bool:
+    for dirpath, dirnames, filenames in os.walk(crate_dir):
+        cur = Path(dirpath)
+        rel = cur.relative_to(crate_dir)
+        if not rel.parts:
+            dirnames[:] = [d for d in dirnames if d not in {"target", ".git", "__pycache__"}]
+        else:
+            dirnames[:] = [d for d in dirnames if d not in {".git", "__pycache__"}]
+        for fname in filenames:
+            if not fname.endswith(".rs"):
+                continue
+            text = (cur / fname).read_text(encoding="utf-8", errors="replace")
+            if SYLIXOS_CFG_RE.search(text):
+                return True
+    return False
+
+
 def discover_host_check_crates(root: Path) -> list[str]:
     crates_dir = root / "crates"
     selected: set[str] = set()
     for name in list_crate_dirs(root):
-        if crate_denies_unexpected_cfgs(crates_dir / name):
+        crate_dir = crates_dir / name
+        if name == "aws-lc-sys" and not crate_uses_sylixos_cfg(crate_dir):
+            continue
+        if crate_denies_unexpected_cfgs(crate_dir) or crate_uses_sylixos_cfg(crate_dir):
             selected.add(name)
     for name in HOST_CHECK_CORE_CRATES:
         if (crates_dir / name).is_dir():
@@ -704,7 +919,7 @@ def check_host_unexpected_cfgs(root: Path, errors: list[str]) -> None:
                 ln.strip()
                 for ln in res.stderr.splitlines()
                 if ("unexpected_cfgs" in ln or "unexpected `cfg`" in ln)
-                and ln.lstrip().startswith("error")
+                and ln.lstrip().startswith(("error", "warning"))
             ]
             if res.returncode != 0 or unexp_errors:
                 detail_lines = unexp_errors[:3]
@@ -741,6 +956,38 @@ def collect_libc_tree(root: Path) -> dict[str, bytes]:
     return items
 
 
+def compare_trees(
+    src_dir: Path,
+    dst_dir: Path,
+    src_label: str,
+    dst_label: str,
+    errors: list[str],
+) -> None:
+    src_files = collect_libc_tree(src_dir)
+    dst_files = collect_libc_tree(dst_dir)
+    only_src = sorted(set(src_files) - set(dst_files))
+    only_dst = sorted(set(dst_files) - set(src_files))
+    diff_files = sorted(
+        k for k in set(src_files) & set(dst_files) if src_files[k] != dst_files[k]
+    )
+
+    if only_src:
+        errors.append(
+            f"{dst_label}: missing {len(only_src)} file(s) from {src_label} "
+            f"({', '.join(only_src[:20])})"
+        )
+    if only_dst:
+        errors.append(
+            f"{dst_label}: has {len(only_dst)} extra file(s) not in {src_label} "
+            f"({', '.join(only_dst[:20])})"
+        )
+    if diff_files:
+        errors.append(
+            f"{dst_label}: {len(diff_files)} file(s) differ from {src_label} "
+            f"({', '.join(diff_files[:20])})"
+        )
+
+
 def check_dist_libc_sync(root: Path, require_dist: bool, errors: list[str]) -> None:
     dist_tc = root / DIST_TOOLCHAIN_REL
     dist_lib = root / DIST_RUST_LIB_REL
@@ -753,6 +1000,19 @@ def check_dist_libc_sync(root: Path, require_dist: bool, errors: list[str]) -> N
                 f"missing {DIST_TOOLCHAIN_REL.as_posix()}; build toolchain first"
             )
         return
+
+    src_ld = root / SRC_LD_REL
+    dist_ld = root / DIST_LD_REL
+    if src_ld.is_file():
+        if not dist_ld.is_file():
+            errors.append(
+                f"missing {DIST_LD_REL.as_posix()}; sync from {SRC_LD_REL.as_posix()}"
+            )
+        elif src_ld.read_bytes() != dist_ld.read_bytes():
+            errors.append(
+                f"{DIST_LD_REL.as_posix()}: differs from {SRC_LD_REL.as_posix()}"
+            )
+
     if not dist_lib.is_dir():
         if require_dist:
             errors.append(
@@ -763,33 +1023,18 @@ def check_dist_libc_sync(root: Path, require_dist: bool, errors: list[str]) -> N
         errors.append(
             f"missing {DIST_LIBC_REL.as_posix()}; refresh rust-src via tools/build-toolchain.sh --rust-src-only"
         )
-        return
-    if not src_libc.is_dir():
-        return
+    elif src_libc.is_dir():
+        compare_trees(src_libc, dist_libc, "crates/libc", DIST_LIBC_REL.as_posix(), errors)
 
-    src_files = collect_libc_tree(src_libc)
-    dst_files = collect_libc_tree(dist_libc)
-    only_src = sorted(set(src_files) - set(dst_files))
-    only_dst = sorted(set(dst_files) - set(src_files))
-    diff_files = sorted(
-        k for k in set(src_files) & set(dst_files) if src_files[k] != dst_files[k]
-    )
-
-    if only_src:
-        errors.append(
-            f"{DIST_LIBC_REL.as_posix()}: missing {len(only_src)} file(s) from crates/libc "
-            f"({', '.join(only_src[:20])})"
-        )
-    if only_dst:
-        errors.append(
-            f"{DIST_LIBC_REL.as_posix()}: has {len(only_dst)} extra file(s) not in crates/libc "
-            f"({', '.join(only_dst[:20])})"
-        )
-    if diff_files:
-        errors.append(
-            f"{DIST_LIBC_REL.as_posix()}: {len(diff_files)} file(s) differ from crates/libc "
-            f"({', '.join(diff_files[:20])})"
-        )
+    src_std = root / SRC_STD_REL
+    dist_std = root / DIST_STD_REL
+    if src_std.is_dir():
+        if not dist_std.is_dir():
+            errors.append(
+                f"missing {DIST_STD_REL.as_posix()}; refresh rust-src via tools/build-toolchain.sh --rust-src-only"
+            )
+        else:
+            compare_trees(src_std, dist_std, SRC_STD_REL.as_posix(), DIST_STD_REL.as_posix(), errors)
 
 
 def check_leftovers(root: Path, errors: list[str]) -> None:
@@ -846,6 +1091,7 @@ def main() -> int:
     check_patch_manifest(root, errors)
     check_readme_crate_list(root, errors)
     check_patches_metadata(root, errors)
+    check_patches_sync(root, errors)
     check_tokio_main(root, errors)
     check_paths_policy_and_comments(root, errors)
     check_dist_libc_sync(root, args.require_dist, errors)

@@ -297,13 +297,15 @@ libc_bitflags! {
         #[cfg(any(linux_android,
                   freebsdlike,
                   netbsdlike,
-                  solarish))]
+                  solarish,
+                  target_os = "sylixos"))]
         SOCK_NONBLOCK;
         /// Set close-on-exec on the new descriptor
         #[cfg(any(linux_android,
                   freebsdlike,
                   netbsdlike,
-                  solarish))]
+                  solarish,
+                  target_os = "sylixos"))]
         SOCK_CLOEXEC;
         /// Return `EPIPE` instead of raising `SIGPIPE`
         #[cfg(target_os = "netbsd")]
@@ -2227,6 +2229,37 @@ pub fn recvmsg<'a, 'outer, 'inner, S>(fd: RawFd, iov: &'outer mut [IoSliceMut<'i
 /// specified in this manner.
 ///
 /// [Further reading](https://pubs.opengroup.org/onlinepubs/9699919799/functions/socket.html)
+#[cfg(target_os = "sylixos")]
+fn ensure_sylixos_socket_flags(
+    fd: RawFd,
+    flags: SockFlag,
+    clear_nonblock: bool,
+) -> Result<()> {
+    let want_nonblock = flags.contains(SockFlag::SOCK_NONBLOCK);
+    let should_clear = clear_nonblock && !want_nonblock;
+    if want_nonblock || should_clear {
+        let cur = Errno::result(unsafe { libc::fcntl(fd, libc::F_GETFL) })?;
+        if want_nonblock && (cur & libc::O_NONBLOCK) == 0 {
+            Errno::result(unsafe {
+                libc::fcntl(fd, libc::F_SETFL, cur | libc::O_NONBLOCK)
+            })?;
+        } else if should_clear && (cur & libc::O_NONBLOCK) != 0 {
+            Errno::result(unsafe {
+                libc::fcntl(fd, libc::F_SETFL, cur & !libc::O_NONBLOCK)
+            })?;
+        }
+    }
+    if flags.contains(SockFlag::SOCK_CLOEXEC) {
+        let cur = Errno::result(unsafe { libc::fcntl(fd, libc::F_GETFD) })?;
+        if (cur & libc::FD_CLOEXEC) == 0 {
+            Errno::result(unsafe {
+                libc::fcntl(fd, libc::F_SETFD, cur | libc::FD_CLOEXEC)
+            })?;
+        }
+    }
+    Ok(())
+}
+
 pub fn socket<T: Into<Option<SockProtocol>>>(
     domain: AddressFamily,
     ty: SockType,
@@ -2244,13 +2277,31 @@ pub fn socket<T: Into<Option<SockProtocol>>>(
     let mut ty = ty as c_int;
     ty |= flags.bits();
 
-    let res = unsafe { libc::socket(domain as c_int, ty, protocol) };
+    #[cfg(target_os = "sylixos")]
+    {
+        let flag_bits = flags.bits() & (libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC);
+        let fd = match Errno::result(unsafe { libc::socket(domain as c_int, ty, protocol) }) {
+            Ok(fd) => fd,
+            Err(Errno::EINVAL) if flag_bits != 0 => {
+                Errno::result(unsafe { libc::socket(domain as c_int, ty & !flag_bits, protocol) })?
+            }
+            Err(err) => return Err(err),
+        };
+        let owned = unsafe { OwnedFd::from_raw_fd(fd) };
+        ensure_sylixos_socket_flags(owned.as_raw_fd(), flags, false)?;
+        return Ok(owned);
+    }
 
-    match res {
-        -1 => Err(Errno::last()),
-        fd => {
-            // Safe because libc::socket returned success
-            unsafe { Ok(OwnedFd::from_raw_fd(fd)) }
+    #[cfg(not(target_os = "sylixos"))]
+    {
+        let res = unsafe { libc::socket(domain as c_int, ty, protocol) };
+
+        match res {
+            -1 => Err(Errno::last()),
+            fd => {
+                // Safe because libc::socket returned success
+                unsafe { Ok(OwnedFd::from_raw_fd(fd)) }
+            }
         }
     }
 }
@@ -2277,13 +2328,37 @@ pub fn socketpair<T: Into<Option<SockProtocol>>>(
 
     let mut fds = [-1, -1];
 
-    let res = unsafe {
-        libc::socketpair(domain as c_int, ty, protocol, fds.as_mut_ptr())
-    };
-    Errno::result(res)?;
+    #[cfg(target_os = "sylixos")]
+    {
+        let flag_bits = flags.bits() & (libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC);
+        match Errno::result(unsafe {
+            libc::socketpair(domain as c_int, ty, protocol, fds.as_mut_ptr())
+        }) {
+            Ok(_) => {}
+            Err(Errno::EINVAL) if flag_bits != 0 => {
+                Errno::result(unsafe {
+                    libc::socketpair(domain as c_int, ty & !flag_bits, protocol, fds.as_mut_ptr())
+                })?;
+            }
+            Err(err) => return Err(err),
+        }
+        let fd0 = unsafe { OwnedFd::from_raw_fd(fds[0]) };
+        let fd1 = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        ensure_sylixos_socket_flags(fd0.as_raw_fd(), flags, false)?;
+        ensure_sylixos_socket_flags(fd1.as_raw_fd(), flags, false)?;
+        return Ok((fd0, fd1));
+    }
 
-    // Safe because socketpair returned success.
-    unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
+    #[cfg(not(target_os = "sylixos"))]
+    {
+        let res = unsafe {
+            libc::socketpair(domain as c_int, ty, protocol, fds.as_mut_ptr())
+        };
+        Errno::result(res)?;
+
+        // Safe because socketpair returned success.
+        unsafe { Ok((OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))) }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2368,13 +2443,37 @@ pub fn accept(sockfd: RawFd) -> Result<RawFd> {
     target_os = "fuchsia",
     solarish,
     target_os = "linux",
+    target_os = "sylixos",
 ))]
 pub fn accept4(sockfd: RawFd, flags: SockFlag) -> Result<RawFd> {
-    let res = unsafe {
-        libc::accept4(sockfd, ptr::null_mut(), ptr::null_mut(), flags.bits())
-    };
+    #[cfg(target_os = "sylixos")]
+    {
+        let fd = match Errno::result(unsafe {
+            libc::accept4(sockfd, ptr::null_mut(), ptr::null_mut(), flags.bits())
+        }) {
+            Ok(fd) => fd,
+            Err(Errno::ENOSYS) | Err(Errno::EINVAL) => {
+                Errno::result(unsafe { libc::accept(sockfd, ptr::null_mut(), ptr::null_mut()) })?
+            }
+            Err(err) => return Err(err),
+        };
+        if let Err(err) = ensure_sylixos_socket_flags(fd, flags, true) {
+            unsafe {
+                libc::close(fd);
+            }
+            return Err(err);
+        }
+        return Ok(fd);
+    }
 
-    Errno::result(res)
+    #[cfg(not(target_os = "sylixos"))]
+    {
+        let res = unsafe {
+            libc::accept4(sockfd, ptr::null_mut(), ptr::null_mut(), flags.bits())
+        };
+
+        Errno::result(res)
+    }
 }
 
 /// Initiate a connection on a socket

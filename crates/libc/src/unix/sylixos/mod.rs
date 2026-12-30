@@ -1490,6 +1490,26 @@ f! {
         }
         __sylixos_fgets(buf, n as size_t, stream)
     }
+
+    pub unsafe fn ttyname_r(fd: c_int, buf: *mut c_char, buflen: size_t) -> c_int {
+        if buf.is_null() || buflen == 0 {
+            return EINVAL;
+        }
+        *buf = 0;
+        let ret = __sylixos_ttyname_r(fd, buf, buflen);
+        if ret == buf as usize {
+            0
+        } else if ret == 0 {
+            if *buf != 0 {
+                0
+            } else {
+                let err = *__errno();
+                if err != 0 { err } else { ENOTTY }
+            }
+        } else {
+            ret as c_int
+        }
+    }
 }
 
 extern "C" {
@@ -1499,6 +1519,8 @@ extern "C" {
     fn __sylixos_sigqueue(ulId: c_ulong, iSigNo: c_int, sigvalue: crate::sigval) -> c_int;
     #[link_name = "fgets"]
     fn __sylixos_fgets(buf: *mut c_char, n: size_t, stream: *mut crate::FILE) -> *mut c_char;
+    #[link_name = "ttyname_r"]
+    fn __sylixos_ttyname_r(fd: c_int, buf: *mut c_char, buflen: size_t) -> usize;
 }
 
 extern "C" {

@@ -148,4 +148,5 @@ check-cfg = [
     "cfg(getrandom_test_linux_without_fallback)",
     "cfg(getrandom_test_netbsd_fallback)",
     'cfg(target_os, values("cygwin"))',
+    'cfg(target_os, values("sylixos"))',
 ]

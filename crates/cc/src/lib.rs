@@ -3426,6 +3426,7 @@ impl Build {
                     cmd.push_cc_args(&[
                         "-ffixed-x18",
                         "-mstrict-align",
+                        "-mno-outline-atomics",
                         "-fno-short-enums",
                         "-fsigned-char",
                     ]);
@@ -3435,10 +3436,11 @@ impl Build {
                             "libsylixos/SylixOS",
                             "libsylixos/SylixOS/include",
                             "libsylixos/SylixOS/include/network",
+                            "libcextern/libcextern/include",
                         ] {
                             let inc = base.join(rel);
                             if inc.is_dir() {
-                                cmd.push_arg_str("-I");
+                                cmd.push_arg_str("-isystem");
                                 cmd.args.push(inc.into_os_string());
                             }
                         }
@@ -4817,14 +4819,41 @@ impl Build {
                         Some(prefix) => {
                             let cc = if target.abi == "llvm" { clang } else { gnu };
                             let prog = format!("{prefix}-{cc}");
-                            if target.os == "sylixos" && self.which(Path::new(&prog), None).is_none()
-                            {
-                                let fallback_bin = Path::new(
-                                    "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
-                                )
-                                .join(&prog);
-                                if fallback_bin.is_file() {
-                                    fallback_bin
+                            if target.os == "sylixos" {
+                                if let Some(sylixos_cc) =
+                                    self.get_env("SYLIXOS_CC").filter(|v| !v.is_empty())
+                                {
+                                    let cc_path = PathBuf::from(&**sylixos_cc);
+                                    if self.cpp {
+                                        let mut candidates = Vec::new();
+                                        if let Some(dir) =
+                                            cc_path.parent().filter(|p| !p.as_os_str().is_empty())
+                                        {
+                                            candidates.push(dir.join(format!("{prefix}-g++")));
+                                        }
+                                        if let Some(file_name) =
+                                            cc_path.file_name().and_then(|n| n.to_str())
+                                        {
+                                            if let Some(stem) = file_name.strip_suffix("-gcc") {
+                                                candidates.push(
+                                                    cc_path.with_file_name(format!("{stem}-g++")),
+                                                );
+                                            }
+                                        }
+                                        candidates.into_iter().find(|p| p.is_file()).unwrap_or(cc_path)
+                                    } else {
+                                        cc_path
+                                    }
+                                } else if self.which(Path::new(&prog), None).is_none() {
+                                    let fallback_bin = Path::new(
+                                        "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
+                                    )
+                                    .join(&prog);
+                                    if fallback_bin.is_file() {
+                                        fallback_bin
+                                    } else {
+                                        prog.into()
+                                    }
                                 } else {
                                     prog.into()
                                 }
@@ -5414,22 +5443,41 @@ impl Build {
                             // fails to find one).
                             //
                             // The same applies to ranlib.
-                            let chosen = ["", "-gcc"]
-                                .iter()
-                                .filter_map(|infix| {
-                                    let target_p = format!("{prefix}{infix}-{tool}");
-                                    let mut cmd = Command::new(&target_p);
-                                    self.env.inherited().apply(&mut cmd);
-                                    let status = cmd
-                                        .arg("--version")
-                                        .stdin(Stdio::null())
-                                        .stdout(Stdio::null())
-                                        .stderr(Stdio::null())
-                                        .status()
-                                        .ok()?;
-                                    status.success().then_some(target_p)
+                            let sylixos_cc_tool = if target.os == "sylixos" {
+                                self.get_env("SYLIXOS_CC")
+                                    .filter(|v| !v.is_empty())
+                                    .and_then(|cc| {
+                                        let dir = Path::new(&**cc).parent()?;
+                                        if dir.as_os_str().is_empty() {
+                                            return None;
+                                        }
+                                        let candidate = dir.join(format!("{prefix}-{tool}"));
+                                        candidate
+                                            .is_file()
+                                            .then(|| candidate.to_string_lossy().into_owned())
+                                    })
+                            } else {
+                                None
+                            };
+                            let chosen = sylixos_cc_tool
+                                .or_else(|| {
+                                    ["", "-gcc"]
+                                        .iter()
+                                        .filter_map(|infix| {
+                                            let target_p = format!("{prefix}{infix}-{tool}");
+                                            let mut cmd = Command::new(&target_p);
+                                            self.env.inherited().apply(&mut cmd);
+                                            let status = cmd
+                                                .arg("--version")
+                                                .stdin(Stdio::null())
+                                                .stdout(Stdio::null())
+                                                .stderr(Stdio::null())
+                                                .status()
+                                                .ok()?;
+                                            status.success().then_some(target_p)
+                                        })
+                                        .next()
                                 })
-                                .next()
                                 .unwrap_or_else(|| {
                                     if target.os == "sylixos" {
                                         let fallback_bin = Path::new(

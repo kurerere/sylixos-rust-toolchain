@@ -440,6 +440,21 @@ index 436062cf0..3ee19e5fc 100644
      #[cfg(target_os = "vita")]
      pub use crate::os::vita::*;
      #[cfg(target_os = "vxworks")]
+diff --git a/library/std/src/os/unix/net/addr.rs b/library/std/src/os/unix/net/addr.rs
+index dd6e4a690..760d212b7 100644
+--- a/library/std/src/os/unix/net/addr.rs
++++ b/library/std/src/os/unix/net/addr.rs
+@@ -63,6 +63,10 @@ pub(super) fn sockaddr_un(path: &Path) -> io::Result<(libc::sockaddr_un, libc::s
+             }
+         }
+     }
++    #[cfg(target_os = "sylixos")]
++    {
++        addr.sun_len = len as u8;
++    }
+     Ok((addr, len as libc::socklen_t))
+ }
+ 
 diff --git a/library/std/src/sys/alloc/mod.rs b/library/std/src/sys/alloc/mod.rs
 index 66a2c3be3..49635611e 100644
 --- a/library/std/src/sys/alloc/mod.rs
@@ -600,7 +615,7 @@ index aa84f6bc2..e57c857c8 100644
      pub fn set_cloexec(&self) -> io::Result<()> {
          unsafe {
 diff --git a/library/std/src/sys/fs/unix.rs b/library/std/src/sys/fs/unix.rs
-index 46d5d33d2..94025bf24 100644
+index 46d5d33d2..dd43b6ee6 100644
 --- a/library/std/src/sys/fs/unix.rs
 +++ b/library/std/src/sys/fs/unix.rs
 @@ -274,6 +274,7 @@ fn new(inner: InnerReadDir) -> Self {
@@ -797,9 +812,9 @@ index 46d5d33d2..94025bf24 100644
 +    }
 +    if !raw.starts_with(b"/") {
 +        let cwd = crate::env::current_dir()?;
-+        for seg in cwd.as_os_str().as_bytes().split(|&b| b == b'/') {
-+            if !seg.is_empty() && seg != b"." {
-+                resolved.push(seg.to_vec());
++        for seg in cwd.as_os_str().as_bytes().split(|&b| b == b'/').rev() {
++            if !seg.is_empty() {
++                pending.push(seg.to_vec());
 +            }
 +        }
 +    }
@@ -1156,10 +1171,10 @@ index f56163757..749b9e2bd 100644
          target_os = "horizon",
 diff --git a/library/std/src/sys/process/unix/sylixos.rs b/library/std/src/sys/process/unix/sylixos.rs
 new file mode 100644
-index 000000000..59c0bc48e
+index 000000000..d08739dc2
 --- /dev/null
 +++ b/library/std/src/sys/process/unix/sylixos.rs
-@@ -0,0 +1,438 @@
+@@ -0,0 +1,450 @@
 +#![forbid(unsafe_op_in_unsafe_fn)]
 +
 +use libc::{c_char, c_int, pid_t};
@@ -1395,6 +1410,17 @@ index 000000000..59c0bc48e
 +                }
 +            };
 +
++            if self.get_argv().iter().len() > 128 {
++                return Err(io::Error::from_raw_os_error(libc::E2BIG));
++            }
++            let mut envp_len = 0usize;
++            while !(*raw_envp.add(envp_len)).is_null() {
++                envp_len += 1;
++                if envp_len > 128 {
++                    return Err(io::Error::from_raw_os_error(libc::E2BIG));
++                }
++            }
++
 +            let prog_ptr = resolved_program
 +                .as_deref()
 +                .unwrap_or_else(|| self.get_program_cstr())
@@ -1445,6 +1471,7 @@ index 000000000..59c0bc48e
 +                        libc::kill(libc::getpid(), sig);
 +                        libc::abort();
 +                    }
++                    libc::vprocExitModeSet(libc::getpid(), libc::LW_VPROC_EXIT_FORCE);
 +                    libc::exit(status.code().unwrap_or(1));
 +                },
 +                Err(e) => e,

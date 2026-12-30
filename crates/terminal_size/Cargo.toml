@@ -55,3 +55,7 @@ features = [
     "Win32_Foundation",
     "Win32_System_Console",
 ]
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(target_os, values("sylixos"))']

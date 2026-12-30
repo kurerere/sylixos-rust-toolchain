@@ -106,8 +106,7 @@
   "fn_sig": {
     "ttyname_r": {
       "category": "base_version_abi_diff",
-      "bases": ["ecs365"],
-      "reason": "ecs365 s_api.h declares PCHAR ttyname_r(...) returning char* (non-POSIX), fixed to INT in ecs390; Rust keeps POSIX -> c_int and verifies on ecs390"
+      "reason": "Private 64-bit usize shim + POSIX wrapper bridges ecs365 PCHAR and ecs390 INT return values; dyn_sym verifies the exported symbol on both baselines"
     },
     "rewinddir": {
       "category": "known_abi_minor_return",

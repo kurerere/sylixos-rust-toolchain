@@ -45,3 +45,7 @@ version = "1.17"
 
 [target."cfg(unix)".dependencies.libc]
 version = "0.2.127"
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(target_os, values("sylixos"))']

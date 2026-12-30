@@ -39,7 +39,7 @@ struct SylixosAlloc;
 
 unsafe impl GlobalAlloc for SylixosAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if layout.align() <= 16 {
+        if layout.align() <= 8 {
             let size = layout.size().max(1);
             return unsafe { malloc(size) };
         }
@@ -62,7 +62,7 @@ unsafe impl GlobalAlloc for SylixosAlloc {
         if ptr.is_null() {
             return;
         }
-        if layout.align() <= 16 {
+        if layout.align() <= 8 {
             unsafe { free(ptr) };
             return;
         }
@@ -71,7 +71,7 @@ unsafe impl GlobalAlloc for SylixosAlloc {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if layout.align() <= 16 {
+        if layout.align() <= 8 {
             return unsafe { realloc(ptr, new_size.max(1)) };
         }
         let new_layout = match Layout::from_size_align(new_size, layout.align()) {

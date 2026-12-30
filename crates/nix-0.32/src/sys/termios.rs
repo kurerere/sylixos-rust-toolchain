@@ -488,7 +488,7 @@ libc_bitflags! {
         IUCLC;
         #[cfg(not(target_os = "redox"))]
         IXANY;
-        #[cfg(not(any(target_os = "redox", target_os = "haiku", target_os = "sylixos")))]
+        #[cfg(not(any(target_os = "redox", target_os = "haiku")))]
         IMAXBEL;
         #[cfg(any(linux_android, apple_targets))]
         IUTF8;
@@ -503,13 +503,9 @@ libc_bitflags! {
                   target_os = "haiku",
                   target_os = "openbsd"))]
         OLCUC;
-        #[cfg(not(target_os = "sylixos"))]
         ONLCR;
-        #[cfg(not(target_os = "sylixos"))]
         OCRNL as tcflag_t;
-        #[cfg(not(target_os = "sylixos"))]
         ONOCR as tcflag_t;
-        #[cfg(not(target_os = "sylixos"))]
         ONLRET as tcflag_t;
         #[cfg(any(linux_android,
                   target_os = "haiku",
@@ -707,15 +703,13 @@ libc_bitflags! {
             target_os = "sylixos"
         )))]
         EXTPROC;
-        #[cfg(not(target_os = "sylixos"))]
         TOSTOP;
-        #[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+        #[cfg(not(target_os = "redox"))]
         FLUSHO;
         #[cfg(bsd)]
         NOKERNINFO;
-        #[cfg(not(any(target_os = "redox", target_os = "cygwin", target_os = "sylixos")))]
+        #[cfg(not(any(target_os = "redox", target_os = "cygwin")))]
         PENDIN;
-        #[cfg(not(target_os = "sylixos"))]
         NOFLSH;
         #[cfg(any(linux_android,
                   target_os = "aix",

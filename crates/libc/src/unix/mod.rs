@@ -1271,6 +1271,7 @@ extern "C" {
         any(target_os = "illumos", target_os = "solaris"),
         link_name = "__posix_ttyname_r"
     )]
+    #[cfg(not(target_os = "sylixos"))]
     pub fn ttyname_r(fd: c_int, buf: *mut c_char, buflen: size_t) -> c_int;
     pub fn unlink(c: *const c_char) -> c_int;
     #[cfg_attr(
