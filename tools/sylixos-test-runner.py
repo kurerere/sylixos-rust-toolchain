@@ -117,18 +117,6 @@ def load_board_client_class(sydb_path: Path):
         return None
 
 
-def recover_sigterm_tainted_status(res: dict) -> dict:
-    if res.get("timed_out"):
-        return res
-    raw = res.get("raw_status")
-    if isinstance(raw, int) and not isinstance(raw, bool):
-        if (raw & 0xFF0000) == 0 and ((raw >> 8) & 0xFF) == 15 and (raw & 0xFF) != 1:
-            res["exit_code"] = raw & 0xFF
-            res["signal"] = 0
-            res["exit_status_recovered"] = True
-    return res
-
-
 def looks_like_libtest_elf(elf_path: Path) -> bool:
     try:
         data = elf_path.read_bytes()
@@ -242,42 +230,6 @@ class BoardClientTransport:
         if self.cli is None:
             self.connect()
         self.cli.rm(paths=paths, recursive=False)
-
-    def find_active_pids(self, needle: str) -> list[int]:
-        if self.cli is None:
-            self.connect()
-        pids: set[int] = set()
-        try:
-            from sydb_lib.observe import sys_lsof, sys_ps
-            ps_res = sys_ps(self.cli, grep=needle)
-            for proc in ps_res.get("processes", []):
-                if isinstance(proc.get("pid"), int):
-                    pids.add(proc["pid"])
-            lsof_res = sys_lsof(self.cli, needle)
-            for item in lsof_res.get("matches", []):
-                if isinstance(item.get("pid"), int):
-                    pids.add(item["pid"])
-            return sorted(pids)
-        except ImportError:
-            pass
-        listed = self.cli.list_dir("/proc", max_depth=1)
-        needle_low = needle.lower()
-        for ent in listed.get("entries", []):
-            if not ent.get("is_dir"):
-                continue
-            name = Path(ent.get("path", "")).name
-            if not name.isdigit():
-                continue
-            pid = int(name)
-            for leaf in ("cmdline", "modules"):
-                try:
-                    part = self.read_chunk(f"/proc/{pid}/{leaf}", offset=0, length=16384)
-                except Exception:
-                    continue
-                if needle_low in part.decode("utf-8", errors="replace").lower():
-                    pids.add(pid)
-                    break
-        return sorted(pids)
 
 
 class CliTransport:
@@ -435,23 +387,6 @@ class CliTransport:
     def rm_files(self, paths: list[str]) -> None:
         if paths:
             self._run_json(["rm"] + paths)
-
-    def find_active_pids(self, needle: str) -> list[int]:
-        pids: set[int] = set()
-        ps_res = self._run_json(["ps", "--grep", needle])
-        if isinstance(ps_res, dict):
-            for proc in ps_res.get("processes", []):
-                if isinstance(proc.get("pid"), int):
-                    pids.add(proc["pid"])
-        try:
-            lsof_res = self._run_json(["lsof", needle])
-            if isinstance(lsof_res, dict):
-                for item in lsof_res.get("matches", []):
-                    if isinstance(item.get("pid"), int):
-                        pids.add(item["pid"])
-        except Exception:
-            pass
-        return sorted(pids)
 
 
 def parse_user_args(argv: list[str]) -> dict:
@@ -759,7 +694,6 @@ class RunnerSession:
             "elapsed_us": int((time.monotonic() - t0) * 1000000.0),
             "streamed": True,
         }
-        recover_sigterm_tainted_status(res)
         if res.get("timed_out") or res.get("signal") == 9:
             self.had_timeout_or_kill = True
         return res
@@ -777,7 +711,6 @@ class RunnerSession:
             max_bytes=self.cfg["max_bytes"],
             stack_size=self.cfg["stack_size"],
         )
-        recover_sigterm_tainted_status(res)
         if res.get("timed_out") or res.get("signal") == 9:
             self.had_timeout_or_kill = True
         if allow_stream_retry and not res.get("timed_out") and (
@@ -1188,29 +1121,15 @@ def run_session(elf_path: Path, user_argv: list[str]) -> int:
                 )
             session.active_spawn_pid = None
         if ws_created and not keep_remote:
-            skip_rm = False
             if session is not None and (session.had_timeout_or_kill or session.interrupted_sig is not None):
-                try:
-                    time.sleep(0.05)
-                    active_pids = transport.find_active_pids(session.remote_bin)
-                    if active_pids:
-                        skip_rm = True
-                        sys.stderr.write(
-                            f"[sylixos-runner] warning: keeping remote workspace {ws_id} ({session.remote_bin}) "
-                            f"because active process(es) {active_pids} still reference it "
-                            f"(preventing ramfs st_ino reuse corruption)\n"
-                        )
-                except Exception as exc:
-                    skip_rm = True
-                    sys.stderr.write(
-                        f"[sylixos-runner] warning: unable to verify active processes for {ws_id} ({exc}); "
-                        f"keeping remote workspace to avoid ramfs st_ino reuse corruption\n"
-                    )
-            if not skip_rm:
-                try:
-                    transport.ws_rm(ws_id)
-                except Exception as exc:
-                    sys.stderr.write(f"[sylixos-runner] warning: failed to clean workspace {ws_id}: {exc}\n")
+                time.sleep(0.05)
+            try:
+                rm_res = transport.ws_rm(ws_id)
+                if isinstance(rm_res, dict) and rm_res.get("workspaces_skipped"):
+                    warn = rm_res.get("warning") or f"skipped removing workspace {ws_id}"
+                    sys.stderr.write(f"[sylixos-runner] warning: {warn}\n")
+            except Exception as exc:
+                sys.stderr.write(f"[sylixos-runner] warning: failed to clean workspace {ws_id}: {exc}\n")
         transport.close()
 
 
