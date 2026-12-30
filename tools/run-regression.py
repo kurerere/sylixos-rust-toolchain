@@ -15,6 +15,10 @@ DEFAULT_PORT = 23987
 DEFAULT_SUITE_ARGS = {
     "realworld-app": ["--self-test"],
 }
+DEFAULT_SUITE_BUILD_ARGS = {
+    "m0-smoke": ["-Z", "build-std=core,alloc"],
+    "m0-smoke/cdylib-smoke": ["-Z", "build-std=core,alloc"],
+}
 
 
 def discover_suites(tests_dir: Path) -> list[str]:
@@ -86,6 +90,7 @@ def build_suite(
         "--target",
         target,
         "--message-format=json-render-diagnostics",
+        *DEFAULT_SUITE_BUILD_ARGS.get(suite, ()),
     ]
     if release:
         cmd.append("--release")

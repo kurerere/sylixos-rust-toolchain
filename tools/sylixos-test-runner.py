@@ -9,6 +9,7 @@ import re
 import secrets
 import shutil
 import signal
+import struct
 import subprocess
 import time
 from pathlib import Path
@@ -123,6 +124,86 @@ def looks_like_libtest_elf(elf_path: Path) -> bool:
     except OSError:
         return False
     return b"--exclude-should-panic" in data or b"exclude-should-panic" in data
+
+
+def has_elf_section(data: bytes, target_name: bytes) -> bool:
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return False
+    e_shoff = struct.unpack_from("<Q", data, 40)[0]
+    e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", data, 58)
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < 64 or e_shstrndx >= e_shnum:
+        return False
+    shstr_hdr_off = e_shoff + e_shstrndx * e_shentsize
+    if shstr_hdr_off + 64 > len(data):
+        return False
+    shstr_off, shstr_size = struct.unpack_from("<QQ", data, shstr_hdr_off + 24)
+    if shstr_off + shstr_size > len(data):
+        return False
+    shstr = data[shstr_off : shstr_off + shstr_size]
+    for i in range(e_shnum):
+        hdr_off = e_shoff + i * e_shentsize
+        if hdr_off + 4 > len(data):
+            return False
+        name_off = struct.unpack_from("<I", data, hdr_off)[0]
+        if name_off >= len(shstr):
+            continue
+        end = shstr.find(b"\x00", name_off)
+        if end < 0:
+            end = len(shstr)
+        if shstr[name_off:end] == target_name:
+            return True
+    return False
+
+
+def has_defined_elf_symbol(data: bytes, target_name: bytes) -> bool:
+    if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] != 1:
+        return False
+    e_shoff = struct.unpack_from("<Q", data, 40)[0]
+    e_shentsize, e_shnum = struct.unpack_from("<HH", data, 58)
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < 64:
+        return False
+    for i in range(e_shnum):
+        hdr_off = e_shoff + i * e_shentsize
+        if hdr_off + 64 > len(data):
+            return False
+        sh_type = struct.unpack_from("<I", data, hdr_off + 4)[0]
+        if sh_type not in (2, 11):
+            continue
+        sh_offset, sh_size = struct.unpack_from("<QQ", data, hdr_off + 24)
+        sh_link = struct.unpack_from("<I", data, hdr_off + 40)[0]
+        sh_entsize = struct.unpack_from("<Q", data, hdr_off + 56)[0]
+        if sh_entsize < 24 or sh_link >= e_shnum or sh_offset + sh_size > len(data):
+            continue
+        str_hdr_off = e_shoff + sh_link * e_shentsize
+        if str_hdr_off + 64 > len(data):
+            continue
+        str_off, str_size = struct.unpack_from("<QQ", data, str_hdr_off + 24)
+        if str_off + str_size > len(data):
+            continue
+        strtab = data[str_off : str_off + str_size]
+        count = sh_size // sh_entsize
+        for j in range(count):
+            sym_off = sh_offset + j * sh_entsize
+            st_name = struct.unpack_from("<I", data, sym_off)[0]
+            st_shndx = struct.unpack_from("<H", data, sym_off + 6)[0]
+            if st_shndx == 0 or st_name >= len(strtab):
+                continue
+            end = strtab.find(b"\x00", st_name)
+            if end < 0:
+                end = len(strtab)
+            if strtab[st_name:end] == target_name:
+                return True
+    return False
+
+
+def looks_like_unwind_elf(elf_path: Path) -> bool:
+    try:
+        data = elf_path.read_bytes()
+    except OSError:
+        return False
+    if not has_elf_section(data, b".gcc_except_table"):
+        return False
+    return has_defined_elf_symbol(data, b"rust_eh_personality")
 
 
 class TransportError(RuntimeError):
@@ -956,8 +1037,12 @@ def run_session(elf_path: Path, user_argv: list[str]) -> int:
 
     parsed = parse_user_args(user_argv)
     is_libtest = looks_like_libtest_elf(elf_path)
+    is_unwind = is_libtest and looks_like_unwind_elf(elf_path)
     if mode == "auto":
-        effective_mode = "hybrid" if is_libtest else "raw"
+        if is_libtest:
+            effective_mode = "native" if (is_unwind and sp_policy != "skip") else "hybrid"
+        else:
+            effective_mode = "raw"
     else:
         effective_mode = mode
 

@@ -11,9 +11,12 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::symlink;
 use std::os::unix::net::{UnixListener, UnixStream as StdUnixStream};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::ptr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -857,6 +860,100 @@ fn check_cc_atomic_regex() {
     println!("[PASS] cc_atomic_regex");
 }
 
+fn check_panic_unwind() {
+    struct DropFlag<'a>(&'a AtomicUsize, bool);
+    impl Drop for DropFlag<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            if self.1 {
+                assert!(thread::panicking());
+            }
+        }
+    }
+
+    struct HookGuard;
+    impl Drop for HookGuard {
+        fn drop(&mut self) {
+            let _ = std::panic::take_hook();
+        }
+    }
+
+    std::panic::set_hook(Box::new(|_| {}));
+    let _hook_guard = HookGuard;
+
+    let drops = AtomicUsize::new(0);
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let _a = DropFlag(&drops, true);
+        let _b = DropFlag(&drops, true);
+        panic!("reg-single-unwind");
+    }));
+    let err = res.expect_err("catch_unwind single");
+    assert_eq!(err.downcast_ref::<&str>().copied(), Some("reg-single-unwind"));
+    assert_eq!(drops.load(Ordering::SeqCst), 2);
+
+    let nested_drops = AtomicUsize::new(0);
+    let outer = catch_unwind(AssertUnwindSafe(|| {
+        let _o = DropFlag(&nested_drops, true);
+        let inner = catch_unwind(AssertUnwindSafe(|| {
+            let _i = DropFlag(&nested_drops, true);
+            panic!("reg-nested-origin");
+        }));
+        resume_unwind(inner.expect_err("inner catch"));
+    }));
+    let o_err = outer.expect_err("outer catch");
+    assert_eq!(o_err.downcast_ref::<&str>().copied(), Some("reg-nested-origin"));
+    assert_eq!(nested_drops.load(Ordering::SeqCst), 2);
+
+    let child_drops = Arc::new(AtomicUsize::new(0));
+    let cd = Arc::clone(&child_drops);
+    let h = thread::spawn(move || {
+        let _g = DropFlag(&cd, true);
+        panic!("reg-worker-unwind");
+    });
+    let jerr = h.join().expect_err("child panic join");
+    assert_eq!(jerr.downcast_ref::<&str>().copied(), Some("reg-worker-unwind"));
+    assert_eq!(child_drops.load(Ordering::SeqCst), 1);
+
+    const THREADS: usize = 8;
+    const ITERS: usize = 200;
+    let total_drops = Arc::new(AtomicUsize::new(0));
+    let total_caught = Arc::new(AtomicUsize::new(0));
+    let barrier = Arc::new(Barrier::new(THREADS));
+    let mut handles = Vec::with_capacity(THREADS);
+    for tid in 0..THREADS {
+        let td = Arc::clone(&total_drops);
+        let tc = Arc::clone(&total_caught);
+        let bar = Arc::clone(&barrier);
+        handles.push(thread::spawn(move || {
+            bar.wait();
+            let mut local_drops = 0usize;
+            let mut local_caught = 0usize;
+            for i in 0..ITERS {
+                let d = AtomicUsize::new(0);
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    let _g1 = DropFlag(&d, false);
+                    let _v = vec![tid as u8 ^ (i as u8); 64 + (i % 64)];
+                    let _g2 = DropFlag(&d, false);
+                    panic!("reg-stress-{tid}-{i}");
+                }));
+                assert!(r.is_err());
+                let cnt = d.load(Ordering::Relaxed);
+                assert_eq!(cnt, 2);
+                local_drops += cnt;
+                local_caught += 1;
+            }
+            td.fetch_add(local_drops, Ordering::Relaxed);
+            tc.fetch_add(local_caught, Ordering::Relaxed);
+        }));
+    }
+    for h in handles {
+        h.join().expect("stress worker join");
+    }
+    assert_eq!(total_caught.load(Ordering::SeqCst), THREADS * ITERS);
+    assert_eq!(total_drops.load(Ordering::SeqCst), THREADS * ITERS * 2);
+    println!("[PASS] panic_unwind");
+}
+
 fn run_exec_test() -> ! {
     thread::spawn(|| {
         thread::sleep(Duration::from_secs(30));
@@ -886,5 +983,6 @@ fn main() {
     check_rustix_apis();
     check_nix_apis();
     check_cc_atomic_regex();
+    check_panic_unwind();
     println!("[PASS] regression-suite ALL");
 }

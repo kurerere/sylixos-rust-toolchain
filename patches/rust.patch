@@ -143,7 +143,7 @@ index 2d7cd049e..fa77ffdc9 100644
          TvOs = "tvos",
 diff --git a/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
 new file mode 100644
-index 000000000..b02b46d8f
+index 000000000..73e154c31
 --- /dev/null
 +++ b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
 @@ -0,0 +1,41 @@
@@ -180,7 +180,7 @@ index 000000000..b02b46d8f
 +            has_rpath: false,
 +            tls_model: TlsModel::Emulated,
 +            has_thread_local: true,
-+            panic_strategy: PanicStrategy::Abort,
++            panic_strategy: PanicStrategy::Unwind,
 +            default_uwtable: true,
 +            stack_probes: StackProbeType::Inline,
 +            max_atomic_width: Some(128),
