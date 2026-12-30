@@ -24,3 +24,4 @@ network-interface = { path = "./crates/network-interface" }
 openssl-probe = { path = "./crates/openssl-probe" }
 rand_08 = { package = "rand", path = "./crates/rand-0.8" }
 argmax = { path = "./crates/argmax" }
+aws-lc-sys = { path = "./crates/aws-lc-sys" }
