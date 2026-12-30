@@ -50,6 +50,9 @@ DIST_STD_REL = DIST_RUST_LIB_REL / "std"
 SRC_STD_REL = Path("rust") / "library" / "std"
 DIST_LD_REL = DIST_TOOLCHAIN_REL / "bin" / "aarch64-sylixos-rust-ld"
 SRC_LD_REL = Path("tools") / "aarch64-sylixos-rust-ld"
+DIST_X86_64_LD_REL = DIST_TOOLCHAIN_REL / "bin" / "x86_64-sylixos-rust-ld"
+SRC_X86_64_LD_REL = Path("tools") / "x86_64-sylixos-rust-ld"
+LD_SCRIPT_NAMES = {"aarch64-sylixos-rust-ld", "x86_64-sylixos-rust-ld"}
 OFFLINE_MISSING_TOKENS = (
     "failed to download",
     "no matching package named",
@@ -487,7 +490,7 @@ def iter_policy_files(root: Path) -> list[Path]:
         for p in sorted(tools_dir.rglob("*")):
             if not p.is_file() or "__pycache__" in p.parts:
                 continue
-            if p.suffix in {".py", ".sh", ".rs", ".c"} or p.name == "aarch64-sylixos-rust-ld":
+            if p.suffix in {".py", ".sh", ".rs", ".c"} or p.name in LD_SCRIPT_NAMES:
                 files.append(p)
     tests_dir = root / "tests"
     if tests_dir.is_dir():
@@ -518,7 +521,7 @@ def iter_policy_files(root: Path) -> list[Path]:
 def is_python_script(path: Path) -> bool:
     if path.suffix == ".py":
         return True
-    if path.name == "aarch64-sylixos-rust-ld":
+    if path.name in LD_SCRIPT_NAMES:
         first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
         return bool(first and "python" in first[0])
     return False
@@ -1011,6 +1014,14 @@ def check_dist_libc_sync(root: Path, require_dist: bool, errors: list[str]) -> N
         elif src_ld.read_bytes() != dist_ld.read_bytes():
             errors.append(
                 f"{DIST_LD_REL.as_posix()}: differs from {SRC_LD_REL.as_posix()}"
+            )
+
+    src_x86_ld = root / SRC_X86_64_LD_REL
+    dist_x86_ld = root / DIST_X86_64_LD_REL
+    if dist_x86_ld.is_file() and src_x86_ld.is_file():
+        if src_x86_ld.read_bytes() != dist_x86_ld.read_bytes():
+            errors.append(
+                f"{DIST_X86_64_LD_REL.as_posix()}: differs from {SRC_X86_64_LD_REL.as_posix()}"
             )
 
     if not dist_lib.is_dir():

@@ -21,6 +21,7 @@ MAKE_TARBALL=1
 MAKE_TARBALL_EXPLICIT=0
 STRIP_HOST="${STRIP_HOST:-0}"
 TOOLCHAIN_NAME="sylixos"
+TARGETS_OVERRIDE=""
 
 usage() {
     cat <<'EOF'
@@ -32,6 +33,7 @@ Options:
   --no-rust-src           Skip packaging rust-src into lib/rustlib/src/rust
   --no-rust-src-vendor    Package rust-src without offline cargo vendor directory
   --no-link               Skip rustup toolchain link
+  --targets <list>        Comma-separated SylixOS targets (default: aarch64-unknown-sylixos, plus x86_64-unknown-sylixos when SYLIXOS_X86_64_BASE is set)
   --tarball               Generate dist/sylixos-rust-toolchain-aarch64-x86_64-linux.tar.gz and .sha256 (default)
   --no-tarball            Skip generating release tarball and sha256
   --tarball-path <path>   Custom output path for release .tar.gz
@@ -41,9 +43,11 @@ Options:
   -h, --help              Show this help message
 
 Environment:
-  SYLIXOS_BASE            Required path to SylixOS Base directory (optional with --rust-src-only)
+  SYLIXOS_BASE            Required path to ARM64 SylixOS Base directory (optional with --rust-src-only)
+  SYLIXOS_X86_64_BASE     Optional path to X86_64 SylixOS Base directory (enables x86_64-unknown-sylixos)
   CARGO_BIN               Optional path to host cargo binary (defaults to cargo in PATH)
   SYLIXOS_CC              Optional path to aarch64-sylixos-elf-gcc
+  SYLIXOS_X86_64_CC       Optional path to x86_64-sylixos-elf-gcc
 EOF
 }
 
@@ -105,6 +109,14 @@ while [[ $# -gt 0 ]]; do
             TOOLCHAIN_NAME="$2"
             shift 2
             ;;
+        --targets)
+            if [[ $# -lt 2 ]]; then
+                echo "error: --targets requires a value" >&2
+                exit 1
+            fi
+            TARGETS_OVERRIDE="$2"
+            shift 2
+            ;;
         -h|--help)
             usage
             exit 0
@@ -126,17 +138,72 @@ if [[ "${RUST_SRC_ONLY}" -eq 1 && "${MAKE_TARBALL_EXPLICIT}" -eq 0 ]]; then
     MAKE_TARBALL=0
 fi
 
+SYLIXOS_TARGETS=()
+if [[ -n "${TARGETS_OVERRIDE}" ]]; then
+    IFS=',' read -r -a _raw_targets <<< "${TARGETS_OVERRIDE}"
+    for _t in "${_raw_targets[@]}"; do
+        _t="${_t//[[:space:]]/}"
+        [[ -n "${_t}" ]] || continue
+        case "${_t}" in
+            aarch64-unknown-sylixos|x86_64-unknown-sylixos)
+                SYLIXOS_TARGETS+=("${_t}")
+                ;;
+            *)
+                echo "error: unsupported target in --targets: ${_t}" >&2
+                exit 1
+                ;;
+        esac
+    done
+    if [[ "${#SYLIXOS_TARGETS[@]}" -eq 0 ]]; then
+        echo "error: --targets produced an empty target list" >&2
+        exit 1
+    fi
+else
+    SYLIXOS_TARGETS=("aarch64-unknown-sylixos")
+    if [[ -n "${SYLIXOS_X86_64_BASE:-}" ]]; then
+        SYLIXOS_TARGETS+=("x86_64-unknown-sylixos")
+    fi
+fi
+
+has_target() {
+    local want="$1"
+    local t
+    for t in "${SYLIXOS_TARGETS[@]}"; do
+        if [[ "${t}" == "${want}" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 if [[ "${RUST_SRC_ONLY}" -eq 0 ]]; then
-    if [[ -z "${SYLIXOS_BASE:-}" ]]; then
-        echo "error: SYLIXOS_BASE is not set" >&2
-        echo "hint: SYLIXOS_BASE=/path/to/sylixos-base $0" >&2
-        exit 1
+    if has_target "aarch64-unknown-sylixos"; then
+        if [[ -z "${SYLIXOS_BASE:-}" ]]; then
+            echo "error: SYLIXOS_BASE is not set" >&2
+            echo "hint: SYLIXOS_BASE=/path/to/sylixos-base $0" >&2
+            exit 1
+        fi
+        if [[ ! -d "${SYLIXOS_BASE}" ]]; then
+            echo "error: SYLIXOS_BASE does not exist: ${SYLIXOS_BASE}" >&2
+            exit 1
+        fi
+        export SYLIXOS_BASE
     fi
-    if [[ ! -d "${SYLIXOS_BASE}" ]]; then
-        echo "error: SYLIXOS_BASE does not exist: ${SYLIXOS_BASE}" >&2
-        exit 1
+    if has_target "x86_64-unknown-sylixos"; then
+        if [[ -z "${SYLIXOS_X86_64_BASE:-}" ]]; then
+            if [[ -n "${SYLIXOS_BASE:-}" && -f "${SYLIXOS_BASE}/libsylixos/build/X86_64/Release/libvpmpdm.so" ]]; then
+                export SYLIXOS_X86_64_BASE="${SYLIXOS_BASE}"
+            else
+                echo "error: SYLIXOS_X86_64_BASE is not set for x86_64-unknown-sylixos" >&2
+                exit 1
+            fi
+        fi
+        if [[ ! -d "${SYLIXOS_X86_64_BASE}" ]]; then
+            echo "error: SYLIXOS_X86_64_BASE does not exist: ${SYLIXOS_X86_64_BASE}" >&2
+            exit 1
+        fi
+        export SYLIXOS_X86_64_BASE
     fi
-    export SYLIXOS_BASE
 fi
 
 export PATH="${REPO_ROOT}/tools:${PATH}"
@@ -372,11 +439,13 @@ replace-with = "vendored-sources"
 [source.vendored-sources]
 directory = "vendor"
 EOF
-        RUSTC_BOOTSTRAP=1 RUSTC="${rustc_bin}" "${cargo_bin}" metadata \
-            --offline \
-            --format-version 1 \
-            --manifest-path "${lib_dir}/sysroot/Cargo.toml" \
-            --filter-platform aarch64-unknown-sylixos >/dev/null
+        for _mt in "${SYLIXOS_TARGETS[@]}"; do
+            RUSTC_BOOTSTRAP=1 RUSTC="${rustc_bin}" "${cargo_bin}" metadata \
+                --offline \
+                --format-version 1 \
+                --manifest-path "${lib_dir}/sysroot/Cargo.toml" \
+                --filter-platform "${_mt}" >/dev/null
+        done
     fi
 
     local src_dest="${rustlib_dir}/src"
@@ -425,8 +494,12 @@ HOST_CARGO="$(resolve_host_cargo)"
 
 if [[ "${PACK_ONLY}" -eq 0 ]]; then
     cd "${RUST_DIR}"
+    _xpy_targets="x86_64-unknown-linux-gnu"
+    for _t in "${SYLIXOS_TARGETS[@]}"; do
+        _xpy_targets="${_xpy_targets},${_t}"
+    done
     python3 x.py build --stage 1 src/tools/rustdoc --target x86_64-unknown-linux-gnu
-    python3 x.py build --stage 1 library/std library/test library/proc_macro --target x86_64-unknown-linux-gnu,aarch64-unknown-sylixos
+    python3 x.py build --stage 1 library/std library/test library/proc_macro --target "${_xpy_targets}"
 fi
 
 if [[ ! -x "${STAGE1_DIR}/bin/rustc" ]]; then
@@ -443,14 +516,23 @@ fi
 mkdir -p "${DIST_ROOT}"
 
 mkdir -p "${STAGING_DIR}/bin" "${STAGING_DIR}/lib" \
-    "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib" \
-    "${STAGING_DIR}/lib/rustlib/aarch64-unknown-sylixos/lib"
+    "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib"
+for _t in "${SYLIXOS_TARGETS[@]}"; do
+    mkdir -p "${STAGING_DIR}/lib/rustlib/${_t}/lib"
+done
 
 cp -L "${STAGE1_DIR}/bin/rustc" "${STAGING_DIR}/bin/rustc"
 cp -L "${RUSTDOC_SRC}" "${STAGING_DIR}/bin/rustdoc"
 cp -L "${HOST_CARGO}" "${STAGING_DIR}/bin/cargo"
-cp -L "${REPO_ROOT}/tools/aarch64-sylixos-rust-ld" "${STAGING_DIR}/bin/aarch64-sylixos-rust-ld"
-chmod 755 "${STAGING_DIR}/bin/rustc" "${STAGING_DIR}/bin/rustdoc" "${STAGING_DIR}/bin/cargo" "${STAGING_DIR}/bin/aarch64-sylixos-rust-ld"
+chmod 755 "${STAGING_DIR}/bin/rustc" "${STAGING_DIR}/bin/rustdoc" "${STAGING_DIR}/bin/cargo"
+if has_target "aarch64-unknown-sylixos"; then
+    cp -L "${REPO_ROOT}/tools/aarch64-sylixos-rust-ld" "${STAGING_DIR}/bin/aarch64-sylixos-rust-ld"
+    chmod 755 "${STAGING_DIR}/bin/aarch64-sylixos-rust-ld"
+fi
+if has_target "x86_64-unknown-sylixos"; then
+    cp -L "${REPO_ROOT}/tools/x86_64-sylixos-rust-ld" "${STAGING_DIR}/bin/x86_64-sylixos-rust-ld"
+    chmod 755 "${STAGING_DIR}/bin/x86_64-sylixos-rust-ld"
+fi
 
 for f in "${STAGE1_DIR}/lib/"*.so*; do
     [[ -e "$f" ]] || continue
@@ -467,12 +549,14 @@ for f in "${STAGE1_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib/"*; do
     cp -a "$f" "${STAGING_DIR}/lib/rustlib/x86_64-unknown-linux-gnu/lib/"
 done
 
-for f in "${STAGE1_DIR}/lib/rustlib/aarch64-unknown-sylixos/lib/"*; do
-    [[ -e "$f" ]] || continue
-    cp -a "$f" "${STAGING_DIR}/lib/rustlib/aarch64-unknown-sylixos/lib/"
+for _t in "${SYLIXOS_TARGETS[@]}"; do
+    for f in "${STAGE1_DIR}/lib/rustlib/${_t}/lib/"*; do
+        [[ -e "$f" ]] || continue
+        cp -a "$f" "${STAGING_DIR}/lib/rustlib/${_t}/lib/"
+    done
 done
 
-for target in x86_64-unknown-linux-gnu aarch64-unknown-sylixos; do
+for target in x86_64-unknown-linux-gnu "${SYLIXOS_TARGETS[@]}"; do
     tlib="${STAGING_DIR}/lib/rustlib/${target}/lib"
     std_rlib_count=0
     for rlib in "${tlib}"/*.rlib; do

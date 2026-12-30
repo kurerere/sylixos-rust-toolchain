@@ -314,6 +314,13 @@ cxx = "aarch64-sylixos-elf-g++"
 ar = "aarch64-sylixos-elf-ar"
 ranlib = "aarch64-sylixos-elf-ranlib"
 linker = "aarch64-sylixos-rust-ld"
+
+[target.x86_64-unknown-sylixos]
+cc = "x86_64-sylixos-elf-gcc"
+cxx = "x86_64-sylixos-elf-g++"
+ar = "x86_64-sylixos-elf-ar"
+ranlib = "x86_64-sylixos-elf-ranlib"
+linker = "x86_64-sylixos-rust-ld"
 EOF
     echo "wrote: ${BOOTSTRAP_FILE}"
 fi

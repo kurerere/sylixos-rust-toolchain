@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+DISALLOWED_EXACT = {
+    "--eh-frame-hdr",
+    "-pie",
+    "-static-pie",
+    "--hash-style=gnu",
+    "--hash-style=both",
+    "-lpthread",
+    "-pthread",
+    "-ldl",
+    "-lrt",
+    "-lutil",
+    "-lgcc_s",
+    "-lunwind",
+    "-zrelro",
+    "-znow",
+}
+
+DISALLOWED_LIBS = {"pthread", "dl", "rt", "util", "gcc_s", "unwind"}
+DISALLOWED_Z = {"relro", "now"}
+
+
+def is_x86_64_elf(path):
+    try:
+        with open(path, "rb") as f:
+            hdr = f.read(20)
+        return len(hdr) >= 20 and hdr[:4] == b"\x7fELF" and hdr[4] == 2 and hdr[18:20] == b"\x3e\x00"
+    except OSError:
+        return False
+
+
+def resolve_sylixos_base():
+    base = (os.environ.get("SYLIXOS_X86_64_BASE", "") or os.environ.get("SYLIXOS_BASE", "")).strip()
+    if not base:
+        sys.stderr.write("error: SYLIXOS_X86_64_BASE or SYLIXOS_BASE environment variable is not set\n")
+        sys.exit(1)
+    if not os.path.isdir(base):
+        sys.stderr.write(f"error: SylixOS Base does not exist: {base}\n")
+        sys.exit(1)
+
+    candidates = [
+        (
+            os.path.join(base, "libsylixos", "build", "X86_64", "Release"),
+            os.path.join(base, "libcextern", "build", "X86_64", "Release"),
+        ),
+        (
+            os.path.join(base, "libsylixos", "Release"),
+            os.path.join(base, "libcextern", "Release"),
+        ),
+    ]
+
+    syl_build = os.path.join(base, "libsylixos", "build")
+    if os.path.isdir(syl_build):
+        for entry in sorted(os.listdir(syl_build)):
+            upper = entry.upper()
+            if (upper.startswith("X86_64") or upper.startswith("X64")) and entry != "X86_64":
+                candidates.append(
+                    (
+                        os.path.join(syl_build, entry, "Release"),
+                        os.path.join(base, "libcextern", "build", entry, "Release"),
+                    )
+                )
+
+    for syl_dir, ext_dir in candidates:
+        parts_syl = os.path.normpath(syl_dir).split(os.sep)
+        parts_ext = os.path.normpath(ext_dir).split(os.sep)
+        if "Debug" in parts_syl or "Debug" in parts_ext:
+            continue
+        vp = os.path.join(syl_dir, "libvpmpdm.so")
+        ext = os.path.join(ext_dir, "libcextern.so")
+        if (
+            os.path.isdir(syl_dir)
+            and os.path.isdir(ext_dir)
+            and os.path.isfile(vp)
+            and os.path.isfile(ext)
+            and is_x86_64_elf(vp)
+            and is_x86_64_elf(ext)
+        ):
+            return syl_dir, ext_dir
+
+    sys.stderr.write(
+        f"error: could not find X86_64 Release libsylixos and libcextern under {base}\n"
+    )
+    sys.exit(1)
+
+
+def resolve_cc():
+    cc = os.environ.get("SYLIXOS_X86_64_CC", "").strip()
+    if cc:
+        found = shutil.which(cc) if os.sep not in cc else (cc if os.access(cc, os.X_OK) else None)
+        if found:
+            return found
+        sys.stderr.write(f"error: SYLIXOS_X86_64_CC is not executable: {cc}\n")
+        sys.exit(1)
+
+    found = shutil.which("x86_64-sylixos-elf-gcc")
+    if found:
+        return found
+
+    fallback = "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin/x86_64-sylixos-elf-gcc"
+    if os.access(fallback, os.X_OK):
+        return fallback
+
+    sys.stderr.write("error: x86_64-sylixos-elf-gcc not found in PATH or default location\n")
+    sys.exit(1)
+
+
+def expand_args(argv):
+    out = []
+    for arg in argv:
+        if arg.startswith("@") and len(arg) > 1 and os.path.isfile(arg[1:]):
+            with open(arg[1:], "r", encoding="utf-8", errors="replace") as f:
+                content = f.read()
+            try:
+                tokens = shlex.split(content, posix=True)
+            except ValueError:
+                tokens = content.split()
+            out.extend(expand_args(tokens))
+        else:
+            out.append(arg)
+    return out
+
+
+def is_anonymous_version_script(path):
+    if not path or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return False
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r"//[^\n]*", "", text)
+    text = text.lstrip()
+    return text.startswith("{")
+
+
+def is_disallowed_z(val):
+    return val in DISALLOWED_Z or val.startswith("max-page-size=")
+
+
+def filter_wl_tokens(tokens):
+    kept = []
+    i = 0
+    n = len(tokens)
+    while i < n:
+        tok = tokens[i]
+        if tok in DISALLOWED_EXACT:
+            i += 1
+            continue
+        if tok == "-l" and i + 1 < n and tokens[i + 1] in DISALLOWED_LIBS:
+            i += 2
+            continue
+        if tok == "-z" and i + 1 < n and is_disallowed_z(tokens[i + 1]):
+            i += 2
+            continue
+        if tok.startswith("-z") and len(tok) > 2 and is_disallowed_z(tok[2:]):
+            i += 1
+            continue
+        if tok.startswith("--version-script="):
+            path = tok.split("=", 1)[1]
+            if is_anonymous_version_script(path):
+                kept.append(tok)
+            i += 1
+            continue
+        if tok == "--version-script" and i + 1 < n:
+            path = tokens[i + 1]
+            if is_anonymous_version_script(path):
+                kept.append(tok)
+                kept.append(path)
+            i += 2
+            continue
+        kept.append(tok)
+        i += 1
+    return kept
+
+
+def filter_args(args):
+    is_cdylib = False
+    for arg in args:
+        if arg == "-shared":
+            is_cdylib = True
+            break
+        if arg.startswith("-Wl,") and "-shared" in arg[4:].split(","):
+            is_cdylib = True
+            break
+
+    filtered = []
+    i = 0
+    n = len(args)
+    while i < n:
+        arg = args[i]
+        if arg in DISALLOWED_EXACT:
+            i += 1
+            continue
+        if arg == "-l" and i + 1 < n and args[i + 1] in DISALLOWED_LIBS:
+            i += 2
+            continue
+        if arg == "-z" and i + 1 < n and is_disallowed_z(args[i + 1]):
+            i += 2
+            continue
+        if arg.startswith("-z") and len(arg) > 2 and is_disallowed_z(arg[2:]):
+            i += 1
+            continue
+        if arg.startswith("--version-script="):
+            path = arg.split("=", 1)[1]
+            if is_anonymous_version_script(path):
+                filtered.append(arg)
+            i += 1
+            continue
+        if arg == "--version-script" and i + 1 < n:
+            path = args[i + 1]
+            if is_anonymous_version_script(path):
+                filtered.append(arg)
+                filtered.append(path)
+            i += 2
+            continue
+        if arg.startswith("-Wl,"):
+            wl_tokens = arg[4:].split(",")
+            kept = filter_wl_tokens(wl_tokens)
+            if kept:
+                filtered.append("-Wl," + ",".join(kept))
+            i += 1
+            continue
+        filtered.append(arg)
+        i += 1
+
+    return is_cdylib, filtered
+
+
+def main():
+    syl_dir, ext_dir = resolve_sylixos_base()
+    cc = resolve_cc()
+    expanded = expand_args(sys.argv[1:])
+    is_cdylib, filtered = filter_args(expanded)
+
+    pre_args = [
+        "-fPIC",
+        "-m64",
+        "-mno-red-zone",
+        "-mlong-double-64",
+        "-fno-omit-frame-pointer",
+        "-fno-short-enums",
+        "-fsigned-char",
+        "-Wl,-z,max-page-size=4096",
+        "-Wl,--hash-style=sysv",
+        f"-L{syl_dir}",
+        f"-L{ext_dir}",
+    ]
+
+    if is_cdylib:
+        post_args = [
+            "-Wl,-shared",
+            "-shared",
+            "-Wl,-Bdynamic",
+            "-lm",
+            "-ldsohandle",
+            "-lcextern",
+        ]
+    else:
+        post_args = [
+            "-Wl,-shared",
+            "-shared",
+            "-Wl,-Bdynamic",
+            "-Wl,--no-as-needed",
+            "-lvpmpdm",
+            "-Wl,--as-needed",
+            "-lm",
+            "-ldsohandle",
+            "-lcextern",
+        ]
+
+    final_args = pre_args + filtered + post_args
+    total_len = sum(len(a) + 1 for a in final_args)
+    if total_len < 100000:
+        os.execv(cc, [cc] + final_args)
+
+    with tempfile.NamedTemporaryFile("w", prefix="sylixos-ld-", suffix=".rsp", delete=False) as tf:
+        rsp_path = tf.name
+        for a in final_args:
+            escaped = a.replace("\\", "\\\\").replace('"', '\\"')
+            tf.write(f'"{escaped}"\n')
+    try:
+        res = subprocess.run([cc, f"@{rsp_path}"])
+        sys.exit(res.returncode)
+    finally:
+        try:
+            os.unlink(rsp_path)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    main()

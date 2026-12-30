@@ -1,6 +1,9 @@
 use crate::prelude::*;
 
+#[cfg(target_arch = "aarch64")]
 pub type wchar_t = c_uint;
+#[cfg(not(target_arch = "aarch64"))]
+pub type wchar_t = c_int;
 pub type time_t = i64;
 pub type clockid_t = c_int;
 pub type clock_t = c_ulong;

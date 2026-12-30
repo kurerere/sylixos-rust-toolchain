@@ -7,7 +7,24 @@ import subprocess
 import sys
 
 
-SYSTEM_TOOLCHAIN_BIN = "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin"
+ARCH_CONFIGS = {
+    "aarch64": {
+        "toolchain_bin": "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
+        "prefix": "aarch64-sylixos-elf",
+        "cc_env": "SYLIXOS_CC",
+        "machine_re": r"Machine:\s+AArch64\b",
+        "min_load_align": 0x10000,
+        "e_machine": 183,
+    },
+    "x86_64": {
+        "toolchain_bin": "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin",
+        "prefix": "x86_64-sylixos-elf",
+        "cc_env": "SYLIXOS_X86_64_CC",
+        "machine_re": r"Machine:\s+Advanced Micro Devices X86-64\b",
+        "min_load_align": 0x1000,
+        "e_machine": 62,
+    },
+}
 
 CRT_WEAK_EXACT = {
     "__register_frame_info",
@@ -17,7 +34,19 @@ CRT_WEAK_EXACT = {
 }
 
 
-def resolve_tool(name, explicit_path="", toolchain_bin=""):
+def elf_matches_machine(path, expected_machine):
+    try:
+        with open(path, "rb") as f:
+            hdr = f.read(20)
+        if len(hdr) < 20 or hdr[:4] != b"\x7fELF" or hdr[4] != 2:
+            return False
+        machine = hdr[18] | (hdr[19] << 8)
+        return machine == expected_machine
+    except OSError:
+        return False
+
+
+def resolve_tool(name, arch_cfg, explicit_path="", toolchain_bin=""):
     if explicit_path:
         found = (
             explicit_path
@@ -35,7 +64,7 @@ def resolve_tool(name, explicit_path="", toolchain_bin=""):
     env_tbin = os.environ.get("SYLIXOS_TOOLCHAIN_BIN", "").strip()
     if env_tbin:
         search_dirs.append(env_tbin)
-    env_cc = os.environ.get("SYLIXOS_CC", "").strip()
+    env_cc = os.environ.get(arch_cfg["cc_env"], "").strip()
     if env_cc:
         cc_path = env_cc if os.sep in env_cc else (shutil.which(env_cc) or "")
         if cc_path:
@@ -50,13 +79,15 @@ def resolve_tool(name, explicit_path="", toolchain_bin=""):
     if found:
         return found
 
-    candidate = os.path.join(SYSTEM_TOOLCHAIN_BIN, name)
+    candidate = os.path.join(arch_cfg["toolchain_bin"], name)
     if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
         return candidate
 
+    prefix = arch_cfg["prefix"]
+    cc_env = arch_cfg["cc_env"]
     sys.stderr.write(
         f"error: tool not found: {name}\n"
-        f"hint: add aarch64-sylixos-elf-* to PATH, set SYLIXOS_TOOLCHAIN_BIN / SYLIXOS_CC, "
+        f"hint: add {prefix}-* to PATH, set SYLIXOS_TOOLCHAIN_BIN / {cc_env}, "
         f"or pass --toolchain-bin / --readelf / --objdump\n"
     )
     sys.exit(1)
@@ -75,10 +106,15 @@ def resolve_bases(args):
     else:
         env365 = os.environ.get("SYLIXOS_BASE365", "").strip()
         env390 = os.environ.get("SYLIXOS_BASE390", "").strip()
-        if env365:
-            bases.append(env365)
-        if env390:
-            bases.append(env390)
+        if args.arch == "x86_64":
+            env_x86 = os.environ.get("SYLIXOS_X86_64_BASE", "").strip()
+            if env_x86:
+                bases.append(env_x86)
+        elif env365 or env390:
+            if env365:
+                bases.append(env365)
+            if env390:
+                bases.append(env390)
         if not bases:
             env_base = os.environ.get("SYLIXOS_BASE", "").strip()
             if env_base:
@@ -95,7 +131,7 @@ def resolve_bases(args):
     if not deduped:
         sys.stderr.write(
             "error: no SylixOS Base directory specified\n"
-            "hint: set SYLIXOS_BASE (or SYLIXOS_BASE365 / SYLIXOS_BASE390), "
+            "hint: set SYLIXOS_BASE (or SYLIXOS_BASE365 / SYLIXOS_BASE390 / SYLIXOS_X86_64_BASE), "
             "or pass --base <path> / --base365 <path> --base390 <path>\n"
         )
         sys.exit(1)
@@ -108,37 +144,65 @@ def resolve_bases(args):
     return deduped
 
 
-def resolve_base_dirs(base):
-    candidates = [
-        (
-            os.path.join(base, "libsylixos", "Release"),
-            os.path.join(base, "libcextern", "Release"),
-        ),
-        (
-            os.path.join(base, "libsylixos", "build", "ARM64_GENERIC", "Release"),
-            os.path.join(base, "libcextern", "build", "ARM64_GENERIC", "Release"),
-        ),
-    ]
-    syl_build = os.path.join(base, "libsylixos", "build")
-    if os.path.isdir(syl_build):
-        for entry in sorted(os.listdir(syl_build)):
-            if entry.startswith("ARM64_") and entry != "ARM64_GENERIC":
-                candidates.append(
-                    (
-                        os.path.join(syl_build, entry, "Release"),
-                        os.path.join(base, "libcextern", "build", entry, "Release"),
+def resolve_base_dirs(base, arch):
+    if arch == "x86_64":
+        candidates = [
+            (
+                os.path.join(base, "libsylixos", "build", "X86_64", "Release"),
+                os.path.join(base, "libcextern", "build", "X86_64", "Release"),
+            ),
+            (
+                os.path.join(base, "libsylixos", "Release"),
+                os.path.join(base, "libcextern", "Release"),
+            ),
+        ]
+        syl_build = os.path.join(base, "libsylixos", "build")
+        if os.path.isdir(syl_build):
+            for entry in sorted(os.listdir(syl_build)):
+                upper = entry.upper()
+                if (upper.startswith("X86_64") or upper.startswith("X64")) and entry != "X86_64":
+                    candidates.append(
+                        (
+                            os.path.join(syl_build, entry, "Release"),
+                            os.path.join(base, "libcextern", "build", entry, "Release"),
+                        )
                     )
-                )
+    else:
+        candidates = [
+            (
+                os.path.join(base, "libsylixos", "Release"),
+                os.path.join(base, "libcextern", "Release"),
+            ),
+            (
+                os.path.join(base, "libsylixos", "build", "ARM64_GENERIC", "Release"),
+                os.path.join(base, "libcextern", "build", "ARM64_GENERIC", "Release"),
+            ),
+        ]
+        syl_build = os.path.join(base, "libsylixos", "build")
+        if os.path.isdir(syl_build):
+            for entry in sorted(os.listdir(syl_build)):
+                if entry.startswith("ARM64_") and entry != "ARM64_GENERIC":
+                    candidates.append(
+                        (
+                            os.path.join(syl_build, entry, "Release"),
+                            os.path.join(base, "libcextern", "build", entry, "Release"),
+                        )
+                    )
+    expected_machine = ARCH_CONFIGS[arch]["e_machine"]
     for syl_dir, ext_dir in candidates:
         if "Debug" in os.path.normpath(syl_dir).split(os.sep):
             continue
+        vp = os.path.join(syl_dir, "libvpmpdm.so")
+        ext = os.path.join(ext_dir, "libcextern.so")
         if (
             os.path.isfile(os.path.join(syl_dir, "symbol.c"))
-            and os.path.isfile(os.path.join(syl_dir, "libvpmpdm.so"))
-            and os.path.isfile(os.path.join(ext_dir, "libcextern.so"))
+            and os.path.isfile(vp)
+            and os.path.isfile(ext)
+            and elf_matches_machine(vp, expected_machine)
+            and elf_matches_machine(ext, expected_machine)
         ):
             return syl_dir, ext_dir
-    raise RuntimeError(f"cannot locate Release symbol.c/libvpmpdm.so/libcextern.so in {base}")
+    raise RuntimeError(f"cannot locate {arch} Release symbol.c/libvpmpdm.so/libcextern.so in {base}")
 
 
 def read_dynsym_defined(readelf, so_path):
@@ -155,8 +219,8 @@ def read_dynsym_defined(readelf, so_path):
     return syms
 
 
-def load_base_symbols(readelf, base_path):
-    syl_dir, ext_dir = resolve_base_dirs(base_path)
+def load_base_symbols(readelf, base_path, arch):
+    syl_dir, ext_dir = resolve_base_dirs(base_path, arch)
     with open(os.path.join(syl_dir, "symbol.c"), "r", encoding="utf-8", errors="replace") as f:
         sym_c_text = f.read()
     sym_c = set(re.findall(r"^\s*SYMBOL_ITEM_\w+\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", sym_c_text, re.M))
@@ -165,13 +229,13 @@ def load_base_symbols(readelf, base_path):
     return sym_c | sym_vp | sym_ext
 
 
-def check_elf_header(readelf, path):
+def check_elf_header(readelf, path, arch_cfg):
     out = subprocess.check_output([readelf, "-h", path], text=True, errors="replace")
     errors = []
     checks = {
         "Class": r"Class:\s+ELF64\b",
         "Data": r"Data:\s+2's complement,\s+little endian\b",
-        "Machine": r"Machine:\s+AArch64\b",
+        "Machine": arch_cfg["machine_re"],
         "Type": r"Type:\s+DYN\b",
     }
     for key, pat in checks.items():
@@ -180,9 +244,10 @@ def check_elf_header(readelf, path):
     return errors
 
 
-def check_program_headers(readelf, path):
+def check_program_headers(readelf, path, arch_cfg):
     out = subprocess.check_output([readelf, "-lW", path], text=True, errors="replace")
     errors = []
+    min_align = arch_cfg["min_load_align"]
     for line in out.splitlines():
         s = line.strip()
         if s.startswith("GNU_RELRO"):
@@ -196,8 +261,8 @@ def check_program_headers(readelf, path):
             align_str = parts[-1]
             try:
                 align = int(align_str, 16) if align_str.startswith("0x") else int(align_str)
-                if align < 0x10000:
-                    errors.append(f"PT_LOAD alignment {align_str} < 0x10000")
+                if align < min_align:
+                    errors.append(f"PT_LOAD alignment {align_str} < {hex(min_align)}")
             except ValueError:
                 errors.append(f"failed to parse PT_LOAD alignment: {s}")
     return errors
@@ -247,7 +312,9 @@ EL0_TRAP_MRS_BASES = {
 }
 
 
-def check_disassembly(objdump, path):
+def check_disassembly(objdump, path, arch):
+    if arch != "aarch64":
+        return []
     out = subprocess.check_output([objdump, "-d", path], text=True, errors="replace")
     errors = []
     insn_re = re.compile(r"^\s*[0-9a-fA-F]+:\s+([0-9a-fA-F]+)\s+(.*)$")
@@ -284,10 +351,10 @@ def check_disassembly(objdump, path):
     return errors
 
 
-def check_undefined_symbols(readelf, path, allowed_syms):
+def check_undefined_symbols(readelf, path, allowed_syms, arch):
     out = subprocess.check_output([readelf, "-Ws", "--dyn-syms", path], text=True, errors="replace")
     errors = []
-    lse_re = re.compile(r"__aarch64_(cas|swp|ldadd|ldclr|ldset|ldeor)[0-9_a-z]*")
+    lse_re = re.compile(r"__aarch64_(cas|swp|ldadd|ldclr|ldset|ldeor)[0-9_a-z]*") if arch == "aarch64" else None
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 8 or not parts[0].endswith(":"):
@@ -297,7 +364,7 @@ def check_undefined_symbols(readelf, path, allowed_syms):
         name = parts[7].split("@")[0]
         if ndx != "UND" or not name:
             continue
-        if lse_re.match(name):
+        if lse_re and lse_re.match(name):
             errors.append(f"forbidden LSE outline-atomic undefined symbol: {name}")
             continue
         if bind == "LOCAL":
@@ -321,13 +388,13 @@ def infer_mode(readelf, path, needed):
     return "cdylib"
 
 
-def check_one(readelf, objdump, path, mode, allowed_syms):
+def check_one(readelf, objdump, path, mode, allowed_syms, arch, arch_cfg):
     if not os.path.isfile(path):
         return [f"file not found: {path}"], None
 
     errors = []
-    errors.extend(check_elf_header(readelf, path))
-    errors.extend(check_program_headers(readelf, path))
+    errors.extend(check_elf_header(readelf, path, arch_cfg))
+    errors.extend(check_program_headers(readelf, path, arch_cfg))
     errors.extend(check_sections(readelf, path))
     dyn_errors, needed = check_dynamic(readelf, path)
     errors.extend(dyn_errors)
@@ -340,13 +407,14 @@ def check_one(readelf, objdump, path, mode, allowed_syms):
         if "libvpmpdm.so" in needed:
             errors.append("cdylib ELF must NOT have DT_NEEDED libvpmpdm.so")
 
-    errors.extend(check_disassembly(objdump, path))
-    errors.extend(check_undefined_symbols(readelf, path, allowed_syms))
+    errors.extend(check_disassembly(objdump, path, arch))
+    errors.extend(check_undefined_symbols(readelf, path, allowed_syms, arch))
     return errors, (effective_mode, needed)
 
 
 def main():
     parser = argparse.ArgumentParser(prog="check-elf.py")
+    parser.add_argument("--arch", choices=["aarch64", "x86_64"], default="aarch64")
     parser.add_argument("--mode", choices=["app", "cdylib", "auto"], default="auto")
     parser.add_argument("--base", action="append", default=[])
     parser.add_argument("--base365", default="")
@@ -357,14 +425,16 @@ def main():
     parser.add_argument("elfs", nargs="+")
     args = parser.parse_args()
 
+    arch_cfg = ARCH_CONFIGS[args.arch]
+    prefix = arch_cfg["prefix"]
     bases = resolve_bases(args)
-    readelf = resolve_tool("aarch64-sylixos-elf-readelf", args.readelf, args.toolchain_bin)
-    objdump = resolve_tool("aarch64-sylixos-elf-objdump", args.objdump, args.toolchain_bin)
+    readelf = resolve_tool(f"{prefix}-readelf", arch_cfg, args.readelf, args.toolchain_bin)
+    objdump = resolve_tool(f"{prefix}-objdump", arch_cfg, args.objdump, args.toolchain_bin)
 
     allowed_syms = None
     for b in bases:
         try:
-            syms = load_base_symbols(readelf, b)
+            syms = load_base_symbols(readelf, b, args.arch)
         except RuntimeError as exc:
             sys.stderr.write(f"error: {exc}\n")
             sys.exit(1)
@@ -372,7 +442,7 @@ def main():
 
     failed = False
     for path in args.elfs:
-        errors, info = check_one(readelf, objdump, path, args.mode, allowed_syms)
+        errors, info = check_one(readelf, objdump, path, args.mode, allowed_syms, args.arch, arch_cfg)
         if errors:
             failed = True
             sys.stderr.write(f"FAIL {path}:\n")

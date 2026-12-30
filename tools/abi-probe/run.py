@@ -12,7 +12,33 @@ import tempfile
 
 sys.dont_write_bytecode = True
 
-SYSTEM_TOOLCHAIN_BIN = "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin"
+ARCH_CONFIGS = {
+    "aarch64": {
+        "target": "aarch64-unknown-sylixos",
+        "toolchain_bin": "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
+        "prefix": "aarch64-sylixos-elf",
+        "cc_env": "SYLIXOS_CC",
+        "e_machine": 183,
+        "c_flags": ["-fPIC", "-ffixed-x18", "-mstrict-align", "-fno-short-enums", "-fsigned-char"],
+    },
+    "x86_64": {
+        "target": "x86_64-unknown-sylixos",
+        "toolchain_bin": "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin",
+        "prefix": "x86_64-sylixos-elf",
+        "cc_env": "SYLIXOS_X86_64_CC",
+        "e_machine": 62,
+        "c_flags": [
+            "-fPIC",
+            "-m64",
+            "-mno-red-zone",
+            "-mlong-double-64",
+            "-fno-omit-frame-pointer",
+            "-fno-short-enums",
+            "-fsigned-char",
+        ],
+    },
+}
+ACTIVE_ARCH = "aarch64"
 
 C_HEADERS = [
     "SylixOS.h",
@@ -195,7 +221,20 @@ INT_PRIMS = SIGNED_PRIMS | UNSIGNED_PRIMS
 TYPE_KINDS = {"struct", "union", "enum", "type_alias", "primitive", "extern_type"}
 
 
-def resolve_tool(name, explicit_path="", toolchain_bin="", extra_dirs=None):
+def elf_matches_machine(path, expected_machine):
+    try:
+        with open(path, "rb") as f:
+            hdr = f.read(20)
+        if len(hdr) < 20 or hdr[:4] != b"\x7fELF" or hdr[4] != 2:
+            return False
+        machine = hdr[18] | (hdr[19] << 8)
+        return machine == expected_machine
+    except OSError:
+        return False
+
+
+def resolve_tool(name, explicit_path="", toolchain_bin="", extra_dirs=None, arch=None):
+    arch_cfg = ARCH_CONFIGS[arch or ACTIVE_ARCH]
     if explicit_path:
         found = (
             explicit_path
@@ -227,25 +266,29 @@ def resolve_tool(name, explicit_path="", toolchain_bin="", extra_dirs=None):
     if found:
         return found
 
-    candidate = os.path.join(SYSTEM_TOOLCHAIN_BIN, name)
+    candidate = os.path.join(arch_cfg["toolchain_bin"], name)
     if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
         return candidate
 
+    prefix = arch_cfg["prefix"]
+    cc_env = arch_cfg["cc_env"]
     sys.stderr.write(
         f"error: tool not found: {name}\n"
-        f"hint: add aarch64-sylixos-elf-* to PATH, set SYLIXOS_TOOLCHAIN_BIN / SYLIXOS_CC, "
+        f"hint: add {prefix}-* to PATH, set SYLIXOS_TOOLCHAIN_BIN / {cc_env}, "
         f"or pass --toolchain-bin / --cc / --readelf\n"
     )
     sys.exit(1)
 
 
-def resolve_cc(explicit_cc, toolchain_bin):
+def resolve_cc(explicit_cc, toolchain_bin, arch=None):
+    arch_cfg = ARCH_CONFIGS[arch or ACTIVE_ARCH]
+    gcc_name = f"{arch_cfg['prefix']}-gcc"
     if explicit_cc:
-        return resolve_tool("aarch64-sylixos-elf-gcc", explicit_cc, toolchain_bin)
-    env_cc = os.environ.get("SYLIXOS_CC", "").strip()
+        return resolve_tool(gcc_name, explicit_cc, toolchain_bin, arch=arch)
+    env_cc = os.environ.get(arch_cfg["cc_env"], "").strip()
     if env_cc:
-        return resolve_tool("aarch64-sylixos-elf-gcc", env_cc, toolchain_bin)
-    return resolve_tool("aarch64-sylixos-elf-gcc", "", toolchain_bin)
+        return resolve_tool(gcc_name, env_cc, toolchain_bin, arch=arch)
+    return resolve_tool(gcc_name, "", toolchain_bin, arch=arch)
 
 
 def detect_default_rust_bin(repo_root, tool_name):
@@ -310,10 +353,16 @@ def resolve_bases(args):
     else:
         env365 = os.environ.get("SYLIXOS_BASE365", "").strip()
         env390 = os.environ.get("SYLIXOS_BASE390", "").strip()
-        if env365:
-            entries.append(("ecs365", env365))
-        if env390:
-            entries.append(("ecs390", env390))
+        if args.arch == "x86_64":
+            env_x86 = os.environ.get("SYLIXOS_X86_64_BASE", "").strip()
+            if env_x86:
+                label, path, _ = parse_base_spec(env_x86, 1)
+                entries.append((label, path))
+        else:
+            if env365:
+                entries.append(("ecs365", env365))
+            if env390:
+                entries.append(("ecs390", env390))
         if not entries:
             env_base = os.environ.get("SYLIXOS_BASE", "").strip()
             if env_base:
@@ -385,34 +434,63 @@ def resolve_sym_base_overrides(args):
     return labeled, unlabeled
 
 
-def resolve_base_release_dirs(base):
-    candidates = [
-        (
-            os.path.join(base, "libsylixos", "Release"),
-            os.path.join(base, "libcextern", "Release"),
-        ),
-        (
-            os.path.join(base, "libsylixos", "build", "ARM64_GENERIC", "Release"),
-            os.path.join(base, "libcextern", "build", "ARM64_GENERIC", "Release"),
-        ),
-    ]
-    syl_build = os.path.join(base, "libsylixos", "build")
-    if os.path.isdir(syl_build):
-        for entry in sorted(os.listdir(syl_build)):
-            if entry.startswith("ARM64_") and entry != "ARM64_GENERIC":
-                candidates.append(
-                    (
-                        os.path.join(syl_build, entry, "Release"),
-                        os.path.join(base, "libcextern", "build", entry, "Release"),
+def resolve_base_release_dirs(base, arch=None):
+    eff_arch = arch or ACTIVE_ARCH
+    if eff_arch == "x86_64":
+        candidates = [
+            (
+                os.path.join(base, "libsylixos", "build", "X86_64", "Release"),
+                os.path.join(base, "libcextern", "build", "X86_64", "Release"),
+            ),
+            (
+                os.path.join(base, "libsylixos", "Release"),
+                os.path.join(base, "libcextern", "Release"),
+            ),
+        ]
+        syl_build = os.path.join(base, "libsylixos", "build")
+        if os.path.isdir(syl_build):
+            for entry in sorted(os.listdir(syl_build)):
+                upper = entry.upper()
+                if (upper.startswith("X86_64") or upper.startswith("X64")) and entry != "X86_64":
+                    candidates.append(
+                        (
+                            os.path.join(syl_build, entry, "Release"),
+                            os.path.join(base, "libcextern", "build", entry, "Release"),
+                        )
                     )
-                )
+    else:
+        candidates = [
+            (
+                os.path.join(base, "libsylixos", "Release"),
+                os.path.join(base, "libcextern", "Release"),
+            ),
+            (
+                os.path.join(base, "libsylixos", "build", "ARM64_GENERIC", "Release"),
+                os.path.join(base, "libcextern", "build", "ARM64_GENERIC", "Release"),
+            ),
+        ]
+        syl_build = os.path.join(base, "libsylixos", "build")
+        if os.path.isdir(syl_build):
+            for entry in sorted(os.listdir(syl_build)):
+                if entry.startswith("ARM64_") and entry != "ARM64_GENERIC":
+                    candidates.append(
+                        (
+                            os.path.join(syl_build, entry, "Release"),
+                            os.path.join(base, "libcextern", "build", entry, "Release"),
+                        )
+                    )
+    expected_machine = ARCH_CONFIGS[eff_arch]["e_machine"]
     for syl_dir, ext_dir in candidates:
         if "Debug" in os.path.normpath(syl_dir).split(os.sep):
             continue
+        vp = os.path.join(syl_dir, "libvpmpdm.so")
+        ext = os.path.join(ext_dir, "libcextern.so")
         if (
             os.path.isfile(os.path.join(syl_dir, "symbol.c"))
-            and os.path.isfile(os.path.join(syl_dir, "libvpmpdm.so"))
-            and os.path.isfile(os.path.join(ext_dir, "libcextern.so"))
+            and os.path.isfile(vp)
+            and os.path.isfile(ext)
+            and elf_matches_machine(vp, expected_machine)
+            and elf_matches_machine(ext, expected_machine)
         ):
             return syl_dir, ext_dir
     return None, None
@@ -945,11 +1023,7 @@ def c_include_flags(base_path):
 def run_c_compiler(cc, base_path, c_file, out_obj=None, extra_flags=None):
     cmd = [
         cc,
-        "-fPIC",
-        "-ffixed-x18",
-        "-mstrict-align",
-        "-fno-short-enums",
-        "-fsigned-char",
+        *ARCH_CONFIGS[ACTIVE_ARCH]["c_flags"],
         "-O2",
         *c_include_flags(base_path),
     ]
@@ -1555,10 +1629,17 @@ def main():
     parser.add_argument("--rustdoc", default="")
     parser.add_argument("--libc-src", default="")
     parser.add_argument("--exemptions", default="")
-    parser.add_argument("--target", default="aarch64-unknown-sylixos")
+    parser.add_argument("--arch", choices=["aarch64", "x86_64"], default="aarch64")
+    parser.add_argument("--target", default="")
     parser.add_argument("--discover", action="store_true")
     parser.add_argument("--report-json", default="")
     args = parser.parse_args()
+
+    global ACTIVE_ARCH
+    ACTIVE_ARCH = args.arch
+    arch_cfg = ARCH_CONFIGS[args.arch]
+    if not args.target:
+        args.target = arch_cfg["target"]
 
     here = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.dirname(os.path.dirname(here))
@@ -1567,9 +1648,9 @@ def main():
 
     bases = resolve_bases(args)
     labeled_sym, unlabeled_sym = resolve_sym_base_overrides(args)
-    cc = resolve_cc(args.cc, args.toolchain_bin)
+    cc = resolve_cc(args.cc, args.toolchain_bin, arch=args.arch)
     cc_dir = os.path.dirname(os.path.abspath(cc))
-    readelf = resolve_tool("aarch64-sylixos-elf-readelf", args.readelf, args.toolchain_bin, [cc_dir])
+    readelf = resolve_tool(f"{arch_cfg['prefix']}-readelf", args.readelf, args.toolchain_bin, [cc_dir], arch=args.arch)
     rustc_bin, rustdoc_bin = resolve_rust_tools(args, repo_root)
 
     bound_syms, extra_syms = bind_symbol_baselines(readelf, bases, labeled_sym, unlabeled_sym)

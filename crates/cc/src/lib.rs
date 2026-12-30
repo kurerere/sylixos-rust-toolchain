@@ -3423,14 +3423,32 @@ impl Build {
 
                 if target.os == "sylixos" {
                     cmd.push_opt_unless_duplicate("-fPIC".into());
-                    cmd.push_cc_args(&[
-                        "-ffixed-x18",
-                        "-mstrict-align",
-                        "-mno-outline-atomics",
-                        "-fno-short-enums",
-                        "-fsigned-char",
-                    ]);
-                    if let Some(base) = self.get_env("SYLIXOS_BASE") {
+                    match target.arch.as_ref() {
+                        "aarch64" => cmd.push_cc_args(&[
+                            "-ffixed-x18",
+                            "-mstrict-align",
+                            "-mno-outline-atomics",
+                            "-fno-short-enums",
+                            "-fsigned-char",
+                        ]),
+                        "x86_64" => cmd.push_cc_args(&[
+                            "-m64",
+                            "-mno-red-zone",
+                            "-mlong-double-64",
+                            "-fno-omit-frame-pointer",
+                            "-fno-short-enums",
+                            "-fsigned-char",
+                        ]),
+                        _ => cmd.push_cc_args(&["-fno-short-enums", "-fsigned-char"]),
+                    }
+                    let base_env = if target.arch == "x86_64" {
+                        self.get_env("SYLIXOS_X86_64_BASE")
+                            .filter(|v| !v.is_empty())
+                            .or_else(|| self.get_env("SYLIXOS_BASE"))
+                    } else {
+                        self.get_env("SYLIXOS_BASE")
+                    };
+                    if let Some(base) = base_env {
                         let base = Path::new(&**base);
                         for rel in [
                             "libsylixos/SylixOS",
@@ -4820,8 +4838,18 @@ impl Build {
                             let cc = if target.abi == "llvm" { clang } else { gnu };
                             let prog = format!("{prefix}-{cc}");
                             if target.os == "sylixos" {
+                                let cc_env = if target.arch == "x86_64" {
+                                    "SYLIXOS_X86_64_CC"
+                                } else {
+                                    "SYLIXOS_CC"
+                                };
+                                let fallback_dir = if target.arch == "x86_64" {
+                                    "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin"
+                                } else {
+                                    "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin"
+                                };
                                 if let Some(sylixos_cc) =
-                                    self.get_env("SYLIXOS_CC").filter(|v| !v.is_empty())
+                                    self.get_env(cc_env).filter(|v| !v.is_empty())
                                 {
                                     let cc_path = PathBuf::from(&**sylixos_cc);
                                     if self.cpp {
@@ -4845,10 +4873,7 @@ impl Build {
                                         cc_path
                                     }
                                 } else if self.which(Path::new(&prog), None).is_none() {
-                                    let fallback_bin = Path::new(
-                                        "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
-                                    )
-                                    .join(&prog);
+                                    let fallback_bin = Path::new(fallback_dir).join(&prog);
                                     if fallback_bin.is_file() {
                                         fallback_bin
                                     } else {
@@ -5444,7 +5469,12 @@ impl Build {
                             //
                             // The same applies to ranlib.
                             let sylixos_cc_tool = if target.os == "sylixos" {
-                                self.get_env("SYLIXOS_CC")
+                                let cc_env = if target.arch == "x86_64" {
+                                    "SYLIXOS_X86_64_CC"
+                                } else {
+                                    "SYLIXOS_CC"
+                                };
+                                self.get_env(cc_env)
                                     .filter(|v| !v.is_empty())
                                     .and_then(|cc| {
                                         let dir = Path::new(&**cc).parent()?;
@@ -5480,10 +5510,13 @@ impl Build {
                                 })
                                 .unwrap_or_else(|| {
                                     if target.os == "sylixos" {
-                                        let fallback_bin = Path::new(
-                                            "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
-                                        )
-                                        .join(format!("{prefix}-{tool}"));
+                                        let fallback_dir = if target.arch == "x86_64" {
+                                            "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin"
+                                        } else {
+                                            "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin"
+                                        };
+                                        let fallback_bin = Path::new(fallback_dir)
+                                            .join(format!("{prefix}-{tool}"));
                                         if fallback_bin.is_file() {
                                             return fallback_bin.to_string_lossy().into_owned();
                                         }
@@ -5622,6 +5655,7 @@ impl Build {
         ("x86_64-rumprun-netbsd", "x86_64-rumprun-netbsd"),
         ("x86_64-unknown-helenos", "amd64-helenos"),
         ("x86_64-unknown-netbsd", "x86_64--netbsd"),
+        ("x86_64-unknown-sylixos", "x86_64-sylixos-elf"),
         ("x86_64-uwp-windows-gnu", "x86_64-w64-mingw32"),
         ("xtensa-esp32-espidf", "xtensa-esp-elf"),
         ("xtensa-esp32-none-elf", "xtensa-esp-elf"),

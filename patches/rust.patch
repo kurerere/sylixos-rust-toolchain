@@ -112,8 +112,52 @@ index c0e525471..1400183b0 100644
                      } else {
                          SymbolExportKind::Data
                      }
+diff --git a/compiler/rustc_target/src/spec/base/mod.rs b/compiler/rustc_target/src/spec/base/mod.rs
+index 13f364f3d..391e69579 100644
+--- a/compiler/rustc_target/src/spec/base/mod.rs
++++ b/compiler/rustc_target/src/spec/base/mod.rs
+@@ -31,6 +31,7 @@
+ pub(crate) mod redox;
+ pub(crate) mod solaris;
+ pub(crate) mod solid;
++pub(crate) mod sylixos;
+ pub(crate) mod teeos;
+ pub(crate) mod uefi_msvc;
+ pub(crate) mod unikraft_linux_musl;
+diff --git a/compiler/rustc_target/src/spec/base/sylixos.rs b/compiler/rustc_target/src/spec/base/sylixos.rs
+new file mode 100644
+index 000000000..dea059d63
+--- /dev/null
++++ b/compiler/rustc_target/src/spec/base/sylixos.rs
+@@ -0,0 +1,26 @@
++use crate::spec::{
++    Cc, LinkSelfContainedDefault, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel, RelroLevel,
++    StackProbeType, TargetOptions, TlsModel, cvs,
++};
++
++pub(crate) fn opts() -> TargetOptions {
++    TargetOptions {
++        os: Os::Sylixos,
++        families: cvs!["unix"],
++        relocation_model: RelocModel::Pic,
++        position_independent_executables: false,
++        dynamic_linking: true,
++        linker_flavor: LinkerFlavor::Gnu(Cc::Yes, Lld::No),
++        no_default_libraries: false,
++        link_self_contained: LinkSelfContainedDefault::False,
++        relro_level: RelroLevel::None,
++        eh_frame_header: false,
++        has_rpath: false,
++        tls_model: TlsModel::Emulated,
++        has_thread_local: true,
++        panic_strategy: PanicStrategy::Unwind,
++        default_uwtable: true,
++        stack_probes: StackProbeType::Inline,
++        ..Default::default()
++    }
++}
 diff --git a/compiler/rustc_target/src/spec/mod.rs b/compiler/rustc_target/src/spec/mod.rs
-index 2d7cd049e..fa77ffdc9 100644
+index 2d7cd049e..58b532677 100644
 --- a/compiler/rustc_target/src/spec/mod.rs
 +++ b/compiler/rustc_target/src/spec/mod.rs
 @@ -303,6 +303,8 @@ fn infer_linker_hints(linker_stem: &str) -> Result<Self, (Option<Cc>, Option<Lld
@@ -125,7 +169,7 @@ index 2d7cd049e..fa77ffdc9 100644
          {
              Err((Some(Cc::Yes), Some(Lld::No)))
          } else if stem == "wasm-ld"
-@@ -1588,6 +1590,7 @@ fn $module() {
+@@ -1588,10 +1590,12 @@ fn $module() {
      ("aarch64-unknown-none-softfloat", aarch64_unknown_none_softfloat),
      ("aarch64_be-unknown-none-softfloat", aarch64_be_unknown_none_softfloat),
      ("aarch64-unknown-nuttx", aarch64_unknown_nuttx),
@@ -133,7 +177,12 @@ index 2d7cd049e..fa77ffdc9 100644
      ("aarch64v8r-unknown-none", aarch64v8r_unknown_none),
      ("aarch64v8r-unknown-none-softfloat", aarch64v8r_unknown_none_softfloat),
  
-@@ -1879,6 +1882,7 @@ pub enum Os {
+     ("x86_64-fortanix-unknown-sgx", x86_64_fortanix_unknown_sgx),
++    ("x86_64-unknown-sylixos", x86_64_unknown_sylixos),
+ 
+     ("x86_64-unknown-uefi", x86_64_unknown_uefi),
+     ("i686-unknown-uefi", i686_unknown_uefi),
+@@ -1879,6 +1883,7 @@ pub enum Os {
          Rtems = "rtems",
          Solaris = "solaris",
          SolidAsp3 = "solid_asp3",
@@ -143,16 +192,18 @@ index 2d7cd049e..fa77ffdc9 100644
          TvOs = "tvos",
 diff --git a/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
 new file mode 100644
-index 000000000..73e154c31
+index 000000000..510c2fa8a
 --- /dev/null
 +++ b/compiler/rustc_target/src/spec/targets/aarch64_unknown_sylixos.rs
-@@ -0,0 +1,41 @@
-+use crate::spec::{
-+    Arch, Cc, LinkSelfContainedDefault, LinkerFlavor, Lld, Os, PanicStrategy, RelocModel,
-+    RelroLevel, StackProbeType, Target, TargetMetadata, TargetOptions, TlsModel, cvs,
-+};
+@@ -0,0 +1,22 @@
++use crate::spec::{Arch, Target, TargetMetadata, base};
 +
 +pub(crate) fn target() -> Target {
++    let mut opts = base::sylixos::opts();
++    opts.features = "+v8a,+reserve-x18,+strict-align".into();
++    opts.linker = Some("aarch64-sylixos-rust-ld".into());
++    opts.max_atomic_width = Some(128);
++
 +    Target {
 +        llvm_target: "aarch64-unknown-none".into(),
 +        metadata: TargetMetadata {
@@ -164,28 +215,37 @@ index 000000000..73e154c31
 +        pointer_width: 64,
 +        data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32".into(),
 +        arch: Arch::AArch64,
-+        options: TargetOptions {
-+            os: Os::Sylixos,
-+            families: cvs!["unix"],
-+            features: "+v8a,+reserve-x18,+strict-align".into(),
-+            relocation_model: RelocModel::Pic,
-+            position_independent_executables: false,
-+            dynamic_linking: true,
-+            linker_flavor: LinkerFlavor::Gnu(Cc::Yes, Lld::No),
-+            linker: Some("aarch64-sylixos-rust-ld".into()),
-+            no_default_libraries: false,
-+            link_self_contained: LinkSelfContainedDefault::False,
-+            relro_level: RelroLevel::None,
-+            eh_frame_header: false,
-+            has_rpath: false,
-+            tls_model: TlsModel::Emulated,
-+            has_thread_local: true,
-+            panic_strategy: PanicStrategy::Unwind,
-+            default_uwtable: true,
-+            stack_probes: StackProbeType::Inline,
-+            max_atomic_width: Some(128),
-+            ..Default::default()
++        options: opts,
++    }
++}
+diff --git a/compiler/rustc_target/src/spec/targets/x86_64_unknown_sylixos.rs b/compiler/rustc_target/src/spec/targets/x86_64_unknown_sylixos.rs
+new file mode 100644
+index 000000000..c4cd68b66
+--- /dev/null
++++ b/compiler/rustc_target/src/spec/targets/x86_64_unknown_sylixos.rs
+@@ -0,0 +1,24 @@
++use crate::spec::{Arch, Target, TargetMetadata, base};
++
++pub(crate) fn target() -> Target {
++    let mut opts = base::sylixos::opts();
++    opts.cpu = "x86-64".into();
++    opts.disable_redzone = true;
++    opts.linker = Some("x86_64-sylixos-rust-ld".into());
++    opts.max_atomic_width = Some(64);
++
++    Target {
++        llvm_target: "x86_64-unknown-none-elf".into(),
++        metadata: TargetMetadata {
++            description: Some("x86-64 SylixOS".into()),
++            tier: Some(3),
++            host_tools: Some(false),
++            std: Some(true),
 +        },
++        pointer_width: 64,
++        data_layout:
++            "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128".into(),
++        arch: Arch::X86_64,
++        options: opts,
 +    }
 +}
 diff --git a/library/Cargo.lock b/library/Cargo.lock
