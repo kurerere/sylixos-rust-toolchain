@@ -184,3 +184,70 @@
 | `crates/nix-0.32 --lib --all-features` | **14/14 PASS** | `-Zpanic_abort_tests`、`--test-threads=1`，双基线 `check-elf.py` PASS，`finished in 0.04s` |
 
 测后核查：板端 `/tmp` 临时目录清空、`ps` 无孤儿测试进程、`VPROC_EXIT_FORCE=0`。
+
+## 后续验证：双板闭环、重型应用对标、`panic=unwind` 与 `x86_64` 离线支持
+
+### Wave 1：3.9.1 LTS 补测、`cmake_builder` 修复、`reqwest 0.13` 与重型应用对标
+
+#### 1. RK3568J（SylixOS 3.9.1 LTS）回归补测与 `cmake_builder` 修复
+
+- `verify-probe`（10 组 + `--exec-test`，debug `11,250,376 B`）：10/10 PASS（含 `ttyname_r` 返回 `int` `ENOTTY=25` 与双基线解码单测；3.9.1 LTS 上 `tcgetattr(stdin)` 与 `tcgetattr(/dev/null)` 均返 `ENOSYS` 而非 `ENOTTY`；`--exec-test` 输出 `0 0 0 /dev/null`，`0.166s`）。
+- `cc-probe`（剥离官方工具链 PATH + 符号链接 `SYLIXOS_CC`，`-Werror -Wconversion`，`1,087,952 B`，5.06s）：`check-elf.py` PASS，板端输出 `cc-probe OK (atomic=42)`。
+- `crates/nix-0.32 --lib --all-features`（`2,040,448 B`）：`check-elf.py` PASS，板端 `--test-threads=1` **14/14 PASS**（`0.27s`）。
+- `AWS_LC_SYS_CMAKE_BUILDER=1`（CMake `4.3.4`）：修复前 `crates/aws-lc-sys/builder/cmake_builder.rs` 未设置 `CMAKE_SYSTEM_PROCESSOR`，`aws-lc` 落入 `generic`（0 个 `.S.o`），双基线 `check-elf.py` 报 51 个唯一未定义动态符号；补传 `cmake_cfg.define("CMAKE_SYSTEM_PROCESSOR", target_arch());` 后产出 **114 个 `.S.o`**（`5,082,464 B`），`check-elf.py` PASS，3.9.1 LTS 实测 `aws-lc-cmake-probe PASS` 及 CMake 构建版 `regression-suite`（`3,488,064 B`）14/14 + `--exec-test` PASS。
+
+#### 2. `reqwest 0.13.6` + `rustls 0.23.49`（`aws-lc-rs`）双板闭环
+
+- RK3568J（3.9.1 LTS，debug `79,996,504 B`，`rustls-platform-verifier 0.7.1`）：`default-env`（`2.294s`）与 `--clear-env`（`2.278s`）均通过本地自签 `200 OK HTTP/2.0`、无 CA 拒连、公网 `native-roots` `certs=138 example.com -> 200 OK HTTP/2.0 (577B)`。
+- RK3588（3.9.0 ECS，release `10.20 MiB` / `10,691,296 B`）：本地自签 `200 OK HTTP/2.0`（`322 ms`）、未信 CA 拒连（`15 ms`）、`SSL_CERT_FILE=<ca>` + 无效 `SSL_CERT_DIR` `200 OK HTTP/2.0`（`487 ms`）；公网 `native-roots` 默认环境 `example.com` `200 OK HTTP/2.0`（`1,182 ms`）、`www.baidu.com` `200 OK HTTP/1.1`（`558 ms`）；`--clear-cert-env` 下 `example.com` `200 OK HTTP/2.0`（`1,812 ms`）、`www.baidu.com` `200 OK HTTP/1.1`（`491 ms`）。
+
+#### 3. `tests/regression-suite` 与 `tools/run-regression.py` 双板 5/5 PASS
+
+- 两板通过 `tools/run-regression.py --suite all --exec-test`（`m0-smoke`、`m3-demo`、`realworld-app --self-test`、`regression-suite` 14/14 + `--exec-test`、`std-suite`）均 **5/5 PASS**，双基线 `check-elf.py` 全过（`baseline_syms=8647`），测后 `/tmp` 零残留、`VPROC_EXIT_FORCE=0`。
+- `realworld-app --self-test`：`total_http_requests=83`（RK3568J `5,418 ms`，RK3588 `5,485 ms`）。
+- 验证期捕获并记录两项内核差异：`eventfd` 非阻塞空读在双基线均调用 `_ErrorHandle(EAGAIN); return (0);`（`eventfdDev.c`）；3.9.1 LTS 非 tty `tcgetattr` 返 `ENOSYS`。
+
+#### 4. RK3588（SylixOS 3.9.0 ECS）重型应用与本机 Linux（x86_64）对标
+
+所有 4 个 ELF 均零新增补丁通过双基线 `check-elf.py`（`ripgrep 16.0.0` 自带 `Cargo.lock` 锁 `libc 0.2.191`，需先 `cargo update -p libc` 命中 `0.2.192`）：
+
+| 指标 | SylixOS 3.9.0 ECS (RK3588 arm64, 8C) | Linux Host (x86_64) |
+|---|---|---|
+| 体积 `rg` / `rusqlite` / `redb` / `tls-server` | `3.53` / `3.01` / `2.24` / `10.34 MiB` | `3.66` / `2.69` / `1.78` / `9.51 MiB` |
+| `ripgrep 16.0.0`（201 文件 / 13.2 MB，`rg --version` RTT 中位 `77.0 ms`） | literal `317.0 ms` / regex `319.6 ms` / `--mmap` `131.9 ms` / `--no-mmap` `140.2 ms` / `-j8` `311.6 ms` / `-j1` `315.5 ms`（`BIG_MATCH_=1238`） | literal `16.1 ms` / regex `5.4 ms` / `--mmap` `2.7 ms` / `--no-mmap` `3.0 ms` / `-j8` `5.3 ms` / `-j1` `4.9 ms` |
+| `rusqlite 0.44.0` WAL（20k ins / 2k q / 2w+4r 3k ops） | `156,706 rows/s (127.6 ms)` / `27,809 qps (71.9 ms)` / `23,239 ops/s (129.1 ms)`，`integrity=ok`，连跑 3 轮 `Δ=0` | `646,659 rows/s (30.9 ms)` / `290,127 qps (6.9 ms)` / `31,352 ops/s (95.7 ms)` |
+| `rusqlite 0.44.0` DELETE | `137,181 rows/s (145.8 ms)` / `7,603 qps (263.0 ms)` / `9,971 ops/s (300.9 ms)`，`integrity=ok` | `596,304 rows/s (33.5 ms)` / `209,972 qps (9.5 ms)` / `16,178 ops/s (185.4 ms)` |
+| `redb 5.0.1`（20k ins / 5k q / 2w+4r 3k ops） | `268,100 rows/s (74.6 ms)` / `1,424,168 qps (3.51 ms)` / `65,490 ops/s (45.8 ms)`，abort+reopen PASS | `675,090 rows/s (29.6 ms)` / `4,686,356 qps (1.07 ms)` / `65,809 ops/s (45.6 ms)` |
+| `tls-server`（`axum 0.8.9` + `rustls 0.23.49`）c=32 / 3000 reqs（H2 100%, err=0） | `2,467.2 RPS`（p50 `6.24 ms`, p95 `8.48 ms`, p99 `618.0 ms`） | `27,747.4 RPS`（p50 `0.65 ms`, p95 `1.06 ms`, p99 `42.5 ms`） |
+| `tls-server` c=64 / 4000 reqs（H2 100%, err=0） | `3,277.6 RPS`（p50 `11.77 ms`, p95 `15.86 ms`, p99 `472.0 ms`） | `43,154.7 RPS`（p50 `0.97 ms`, p95 `1.56 ms`, p99 `27.3 ms`） |
+| 内存 / fd / 线程（空载→b1→b2） | `fd=8→8→8`、`thr=+5→+5→+5`、`phys=+17.4→+18.3→+18.8 MiB`、`kern=+1.38 MiB` | `fd=10→10→10`、`thr=5→5→5`、`VmRSS=5.85→8.26→8.72 MiB` |
+| `SIGTERM` 优雅停机 | `exit_code=0, signal=0, raw_status=0`，`total_reqs=7000`，`kern/thr/evt Δ=0` | `rc=0`，`0.8 ms`，`total_reqs=7000` |
+
+### Wave 2A：`panic=unwind` 切换与双板实测
+
+- **Phase 1 最小探针**（`1,260,024 B`，0 `PT_TLS`，0 `PT_GNU_EH_FRAME`，0 outline atomics，双基线 `check-elf.py` PASS）：两板实测 `__gnu_unwind_object_mutex` 非空、`single_thread_catch_and_drop`、`nested_and_resume_unwind`、`child_thread_panic`、`backtrace_capture`（`forced_status=Captured, len=138`）、`c_unwind_cross_frame`、`concurrent_unwind_stress`（8×1000，`caught=8000, drops=16000`）全部 PASS；RK3568J（`31.67s`）与 RK3588（`18.72s`）运行前后 `phys`/`kern`/`thr`/`evt` 均 `Δ=0`。
+- **Phase 2 默认策略切换**：`aarch64_unknown_sylixos.rs` 切换 `PanicStrategy::Unwind`（保持 `eh_frame_header: false`），`tools/sylixos-test-runner.py` 在 `auto` 模式下识别 unwind ELF 并走 `native` 执行原生 `#[should_panic]`；`m0-smoke`（`#![no_std]` + `panic = "abort"`）在 `tools/run-regression.py` 使用 `-Z build-std=core,alloc`。两板实测 5 套件 + 2 个 `cdylib`（`libcdylib_smoke.so`、`libcdylib_plugin.so`）全部 PASS（`regression-suite` 新增 `check_panic_unwind` 后 15/15 + `--exec-test` PASS），`Δ=0`。
+
+以下为 7 个上游 `panic=unwind` 测试 ELF 在双板无 `-Zpanic_abort_tests`（`mode=native`）下的实测结果：
+
+| 测试组 | RK3568J (3.9.1 LTS) | RK3588 (3.9.0 ECS) | 说明 |
+|---|---|---|---|
+| `alloctests`（`sort::tests::*(panic\|violate)`） | `112P / 0F / 0I`（`25.25s` + `7.70s`） | `112P / 0F / 0I`（`1.10s` + `14.72s` + `3.59s`） | `panic_observable_is_less` (16) + `violate_ord_retain_orig_set` (48) + `panic_retain_orig_set` (48) 全绿 |
+| `std-test-sync` | `336P / 0F / 1I`（`15.65s`，`--skip test_rwlock_max_readers`） | `336P / 1F / 1I`（`93.82s`，全量） | 原 14 项 `panic=abort` 失败中 13 项转绿；`rwlock::test_rwlock_max_readers` 超时（`exit=137`），根因：`rust/library/std/tests/sync/rwlock.rs:908-938` 未将 `sylixos` 列入 `(1<<30)-2`，落入 `u32::MAX` |
+| `std-lib-tests`（`io::stdio::tests::panic_doesnt_poison`） | `1P / 0F / 0I`（`0.01s`） | `1P / 0F / 0I`（`0.01s`） | 转绿 |
+| `parking-lot-lib-tests`（全量 89 项） | `89P / 0F / 0I`（`38.56s`） | `89P / 0F / 0I`（分模块复跑） | 原 9F 全部转绿；RK3588 首轮全量直跑时遭遇板端重启（`dmesg` `6.76s` 处见 `node` 在 `__vmmCtxGlobalPgdUpdate`/`ptmalloc_abort_hook` 崩退），随后逐项复跑 9 项 unwind 用例及分模块全量 89 项（`once` 5 + `mutex` 30 + `rwlock` 23 + `condvar::tests` 16 + `condvar::webkit_queue_test` 15）均通过且未复现重启 |
+| `tempfile-tempdir` | `10P / 0F / 0I`（`0.12s`） | `10P / 0F / 0I`（`0.06s`） | `dont_double_panic`、`test_rm_tempdir_threading` 2 项转绿 |
+| `nix-032-lib-tests` | `14P / 0F / 0I`（`0.06s`） | `14P / 0F / 0I`（`0.04s`） | 全绿 |
+| `rustix-lib-tests` | `23P / 4F / 0I`（`0.13s`） | `23P / 4F / 0I`（`0.08s`） | 原跳过的 2 项 `#[should_panic]` 原生通过；4F 仍为 `buffer::tests::*` 宿主机路径 `NotFound` |
+
+双架构重建后（Wave 2B），ARM64 `regression-suite`（`3,672,448 B`）在两板再次复测均 **15/15 PASS + `--exec-test` PASS**。
+
+### Wave 2B：`x86_64-unknown-sylixos` 离线交叉支持与边界
+
+- 目标基线：SylixOS 3.6.5 LTS `X86_64/Release`（默认 signed `char`、`wchar_t = c_int`、`-mno-red-zone`、`-mlong-double-64`、`max-page-size=4096`、`ptmalloc3` `MALLOC_ALIGNMENT=8`、`TlsModel::Emulated`、`PanicStrategy::Unwind`）；因 `x86_64-sylixos-elf-gcc` 默认 `*link:` spec 为空，`tools/x86_64-sylixos-rust-ld` 显式传入 `-Wl,-shared -shared`。
+- 三基线 `tools/abi-probe/run.py`（均 0 错、100% 审计）：
+  - `x86_64`：`rodata=3922 layout_err=0 sig_err=0 (fns=445, shims=3, statics=2) dyn_err=0 (syms=10010) audited=1535/1535 (100.0%, auto=97.39%)`
+  - `aarch64` `ecs365`：`rodata=3923 layout_err=0 sig_err=0 dyn_err=0 (syms=8669) audited=1539/1539 (100.0%, auto=97.4%)`
+  - `aarch64` `ecs390`：`rodata=3952 layout_err=0 sig_err=0 dyn_err=0 (syms=9215) audited=1539/1539 (100.0%, auto=97.79%)`
+- `tools/check-elf.py --arch x86_64`（6/6 PASS，均 `ELF64 / X86-64`、`PT_TLS: NONE`、含 `DT_INIT`/`DT_FINI`）：`m0-smoke`、`std-suite`、`m3-demo`、`realworld-app`、`x86-ring-bin`（`needed=['libvpmpdm.so', 'libcextern.so']`）与 `libcdylib_plugin.so`（`needed=['libcextern.so']`）。
+- 生态与边界：22 个核心补丁 crate 与 `ring 0.17.14` 离线编译通过；`aws-lc-sys 0.48.0` 暂缺 `x86_64_unknown_sylixos` 预生成绑定（`tests/regression-suite` 在 `x86_64` 止步于 `aws-lc-sys` bindgen）；无 x86_64 真机板卡，未做板端实测。
