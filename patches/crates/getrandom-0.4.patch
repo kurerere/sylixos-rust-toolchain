@@ -1,0 +1,116 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 131337b..6821f03 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -133,6 +133,10 @@ default-features = false
+ version = "0.2.176"
+ default-features = false
+ 
++[target.'cfg(target_os = "sylixos")'.dependencies.libc]
++version = "0.2.176"
++default-features = false
++
+ [lints.clippy]
+ cast_lossless = "warn"
+ cast_possible_truncation = "warn"
+@@ -164,4 +168,5 @@ check-cfg = [
+     'cfg(target_os, values("cygwin"))',
+     'cfg(target_os, values("motor"))',
+     'cfg(target_os, values("qnx"))',
++    'cfg(target_os, values("sylixos"))',
+ ]
+diff --git b/src/backends/sylixos.rs b/src/backends/sylixos.rs
+new file mode 100644
+index 0000000..2c54398
+--- /dev/null
++++ b/src/backends/sylixos.rs
+@@ -0,0 +1,50 @@
++use super::use_file;
++use crate::Error;
++use core::mem::MaybeUninit;
++
++pub use crate::util::{inner_u32, inner_u64};
++
++#[inline]
++pub fn fill_inner(mut dest: &mut [MaybeUninit<u8>]) -> Result<(), Error> {
++    while !dest.is_empty() {
++        let res = unsafe {
++            libc::getrandom(dest.as_mut_ptr().cast(), dest.len(), 0)
++        };
++        if res > 0 {
++            let len = usize::try_from(res).map_err(|_| Error::UNEXPECTED)?;
++            dest = dest.get_mut(len..).ok_or(Error::UNEXPECTED)?;
++        } else if res == -1 {
++            let errno = use_file::utils::get_errno();
++            match errno {
++                libc::EINTR => continue,
++                libc::ENOSYS | libc::ENOTSUP => {
++                    return fill_getentropy_or_file(dest);
++                }
++                _ => return Err(Error::from_errno(errno)),
++            }
++        } else {
++            return Err(Error::UNEXPECTED);
++        }
++    }
++    Ok(())
++}
++
++fn fill_getentropy_or_file(dest: &mut [MaybeUninit<u8>]) -> Result<(), Error> {
++    for chunk in dest.chunks_mut(256) {
++        let res = unsafe {
++            libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len())
++        };
++        if res == -1 {
++            let errno = use_file::utils::get_errno();
++            match errno {
++                libc::ENOSYS | libc::ENOTSUP => {
++                    return use_file::fill_inner(dest);
++                }
++                _ => return Err(Error::from_errno(errno)),
++            }
++        } else if res != 0 {
++            return Err(Error::UNEXPECTED);
++        }
++    }
++    Ok(())
++}
+diff --git a/src/backends/use_file.rs b/src/backends/use_file.rs
+index 020e769..6688bd8 100644
+--- a/src/backends/use_file.rs
++++ b/src/backends/use_file.rs
+@@ -6,7 +6,7 @@ use core::{
+     sync::atomic::{AtomicI32, Ordering},
+ };
+ 
+-#[cfg(not(any(target_os = "android", target_os = "linux")))]
++#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "sylixos")))]
+ pub use crate::util::{inner_u32, inner_u64};
+ 
+ #[path = "../utils/sys_fill_exact.rs"]
+diff --git a/src/backends.rs b/src/backends.rs
+index cceb72b..0fbe1a2 100644
+--- a/src/backends.rs
++++ b/src/backends.rs
+@@ -157,6 +157,10 @@ cfg_if! {
+     } else if #[cfg(target_os = "vxworks")] {
+         mod vxworks;
+         pub use vxworks::*;
++    } else if #[cfg(target_os = "sylixos")] {
++        mod use_file;
++        mod sylixos;
++        pub use sylixos::*;
+     } else if #[cfg(target_os = "solid_asp3")] {
+         mod solid;
+         pub use solid::*;
+diff --git a/src/utils/get_errno.rs b/src/utils/get_errno.rs
+index 22dd2a7..0af696e 100644
+--- a/src/utils/get_errno.rs
++++ b/src/utils/get_errno.rs
+@@ -1,5 +1,5 @@
+ cfg_if! {
+-    if #[cfg(any(target_os = "netbsd", target_os = "openbsd", target_os = "android", target_os = "cygwin", target_os = "nuttx"))] {
++    if #[cfg(any(target_os = "netbsd", target_os = "openbsd", target_os = "android", target_os = "cygwin", target_os = "nuttx", target_os = "sylixos"))] {
+         use libc::__errno as errno_location;
+     } else if #[cfg(any(target_os = "linux", target_os = "emscripten", target_os = "hurd", target_os = "redox", target_os = "dragonfly"))] {
+         use libc::__errno_location as errno_location;

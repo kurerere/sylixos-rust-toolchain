@@ -1,0 +1,2089 @@
+diff --git a/build.rs b/build.rs
+index 0bde912..189c4d4 100644
+--- a/build.rs
++++ b/build.rs
+@@ -6,9 +6,8 @@ use std::path::PathBuf;
+ const ASM_PATH: &str = "src/backend/linux_raw/arch";
+ 
+ fn main() {
+-    // Don't rerun this on changes other than build.rs, as we only depend on
+-    // the rustc version.
+     println!("cargo:rerun-if-changed=build.rs");
++    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
+ 
+     // Gather target information.
+     let arch = var("CARGO_CFG_TARGET_ARCH").unwrap();
+diff --git a/src/backend/libc/event/syscalls.rs b/src/backend/libc/event/syscalls.rs
+index 2686382..8679d5b 100644
+--- a/src/backend/libc/event/syscalls.rs
++++ b/src/backend/libc/event/syscalls.rs
+@@ -14,7 +14,8 @@ use crate::event::port::Event;
+     linux_kernel,
+     target_os = "freebsd",
+     target_os = "illumos",
+-    target_os = "espidf"
++    target_os = "espidf",
++    target_os = "sylixos"
+ ))]
+ use crate::event::EventfdFlags;
+ #[cfg(any(bsd, linux_kernel, target_os = "wasi"))]
+@@ -38,7 +39,9 @@ use core::ptr::null;
+ #[cfg(any(bsd, linux_kernel, solarish, target_os = "redox", target_os = "wasi"))]
+ use core::ptr::null_mut;
+ #[cfg(any(bsd, linux_kernel, solarish, target_os = "redox"))]
+-use {crate::backend::conv::borrowed_fd, crate::fd::BorrowedFd};
++use crate::backend::conv::borrowed_fd;
++#[cfg(any(bsd, linux_kernel, solarish, target_os = "redox"))]
++use crate::fd::BorrowedFd;
+ #[cfg(any(
+     bsd,
+     linux_kernel,
+@@ -46,7 +49,8 @@ use {crate::backend::conv::borrowed_fd, crate::fd::BorrowedFd};
+     target_os = "freebsd",
+     target_os = "illumos",
+     target_os = "espidf",
+-    target_os = "redox"
++    target_os = "redox",
++    target_os = "sylixos"
+ ))]
+ use {crate::backend::conv::ret_owned_fd, crate::fd::OwnedFd};
+ 
+@@ -54,7 +58,8 @@ use {crate::backend::conv::ret_owned_fd, crate::fd::OwnedFd};
+     linux_kernel,
+     target_os = "freebsd",
+     target_os = "illumos",
+-    target_os = "espidf"
++    target_os = "espidf",
++    target_os = "sylixos"
+ ))]
+ pub(crate) fn eventfd(initval: u32, flags: EventfdFlags) -> io::Result<OwnedFd> {
+     #[cfg(linux_kernel)]
+@@ -80,7 +85,7 @@ pub(crate) fn eventfd(initval: u32, flags: EventfdFlags) -> io::Result<OwnedFd>
+         ret_owned_fd(eventfd(initval, bitflags_bits!(flags)))
+     }
+ 
+-    #[cfg(any(target_os = "illumos", target_os = "espidf"))]
++    #[cfg(any(target_os = "illumos", target_os = "espidf", target_os = "sylixos"))]
+     unsafe {
+         ret_owned_fd(c::eventfd(initval, bitflags_bits!(flags)))
+     }
+diff --git a/src/backend/libc/event/types.rs b/src/backend/libc/event/types.rs
+index a04d7e6..4103c82 100644
+--- a/src/backend/libc/event/types.rs
++++ b/src/backend/libc/event/types.rs
+@@ -1,10 +1,16 @@
+-#[cfg(any(linux_kernel, target_os = "freebsd", target_os = "illumos"))]
++#[cfg(any(
++    linux_kernel,
++    target_os = "freebsd",
++    target_os = "illumos",
++    target_os = "sylixos"
++))]
+ use crate::backend::c;
+ #[cfg(any(
+     linux_kernel,
+     target_os = "freebsd",
+     target_os = "illumos",
+-    target_os = "espidf"
++    target_os = "espidf",
++    target_os = "sylixos"
+ ))]
+ use bitflags::bitflags;
+ 
+@@ -12,7 +18,8 @@ use bitflags::bitflags;
+     linux_kernel,
+     target_os = "freebsd",
+     target_os = "illumos",
+-    target_os = "espidf"
++    target_os = "espidf",
++    target_os = "sylixos"
+ ))]
+ bitflags! {
+     /// `EFD_*` flags for use with [`eventfd`].
+diff --git a/src/backend/libc/fs/dir.rs b/src/backend/libc/fs/dir.rs
+index 19a9090..b303e11 100644
+--- a/src/backend/libc/fs/dir.rs
++++ b/src/backend/libc/fs/dir.rs
+@@ -8,8 +8,11 @@
+ use super::types::FileType;
+ use crate::backend::c;
+ use crate::backend::conv::owned_fd;
+-use crate::fd::{AsFd, BorrowedFd, OwnedFd};
++#[cfg(not(target_os = "sylixos"))]
++use crate::fd::AsFd;
++use crate::fd::{BorrowedFd, OwnedFd};
+ use crate::ffi::{CStr, CString};
++#[cfg(not(target_os = "sylixos"))]
+ use crate::fs::{fcntl_getfl, openat, Mode, OFlags};
+ #[cfg(not(target_os = "vita"))]
+ use crate::fs::{fstat, Stat};
+@@ -100,11 +103,13 @@ impl Dir {
+ 
+     /// Borrow `fd` and construct a `Dir` that reads entries from the given
+     /// directory file descriptor.
++    #[cfg(not(target_os = "sylixos"))]
+     #[inline]
+     pub fn read_from<Fd: AsFd>(fd: Fd) -> io::Result<Self> {
+         Self::_read_from(fd.as_fd())
+     }
+ 
++    #[cfg(not(target_os = "sylixos"))]
+     #[inline]
+     #[allow(unused_mut)]
+     fn _read_from(fd: BorrowedFd<'_>) -> io::Result<Self> {
+@@ -210,7 +215,7 @@ impl Dir {
+                     )))]
+                     d_type: dirent.d_type,
+ 
+-                    #[cfg(not(any(freebsdlike, netbsdlike, target_os = "vita")))]
++                    #[cfg(not(any(freebsdlike, netbsdlike, target_os = "sylixos", target_os = "vita")))]
+                     d_ino: dirent.d_ino,
+ 
+                     #[cfg(any(
+@@ -328,7 +333,7 @@ pub struct DirEntry {
+     )))]
+     d_type: u8,
+ 
+-    #[cfg(not(any(freebsdlike, netbsdlike, target_os = "vita")))]
++    #[cfg(not(any(freebsdlike, netbsdlike, target_os = "sylixos", target_os = "vita")))]
+     d_ino: c::ino_t,
+ 
+     #[cfg(any(freebsdlike, netbsdlike))]
+@@ -384,7 +389,7 @@ impl DirEntry {
+     }
+ 
+     /// Return the inode number of this directory entry.
+-    #[cfg(not(any(freebsdlike, netbsdlike, target_os = "vita")))]
++    #[cfg(not(any(freebsdlike, netbsdlike, target_os = "sylixos", target_os = "vita")))]
+     #[inline]
+     pub fn ino(&self) -> u64 {
+         self.d_ino as u64
+@@ -464,7 +469,7 @@ fn check_dirent_layout(dirent: &c::dirent) {
+     );
+ }
+ 
+-#[cfg(test)]
++#[cfg(all(test, not(target_os = "sylixos")))]
+ mod tests {
+     use super::*;
+ 
+diff --git a/src/backend/libc/fs/makedev.rs b/src/backend/libc/fs/makedev.rs
+index ca0b48e..798a617 100644
+--- a/src/backend/libc/fs/makedev.rs
++++ b/src/backend/libc/fs/makedev.rs
+@@ -14,13 +14,14 @@ use crate::fs::Dev;
+     target_os = "aix",
+     target_os = "android",
+     target_os = "emscripten",
++    target_os = "sylixos",
+ )))]
+ #[inline]
+ pub(crate) fn makedev(maj: u32, min: u32) -> Dev {
+     c::makedev(maj, min)
+ }
+ 
+-#[cfg(solarish)]
++#[cfg(any(solarish, target_os = "sylixos"))]
+ pub(crate) fn makedev(maj: u32, min: u32) -> Dev {
+     // SAFETY: Solarish's `makedev` is marked unsafe but it isn't doing
+     // anything unsafe.
+diff --git a/src/backend/libc/fs/syscalls.rs b/src/backend/libc/fs/syscalls.rs
+index 721d703..edf4bc2 100644
+--- a/src/backend/libc/fs/syscalls.rs
++++ b/src/backend/libc/fs/syscalls.rs
+@@ -12,7 +12,7 @@ use crate::ffi::CStr;
+ use crate::ffi::CString;
+ #[cfg(not(any(target_os = "espidf", target_os = "horizon", target_os = "vita")))]
+ use crate::fs::Access;
+-#[cfg(not(target_os = "espidf"))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos")))]
+ use crate::fs::AtFlags;
+ #[cfg(not(any(
+     netbsdlike,
+@@ -49,11 +49,17 @@ use crate::fs::SealFlags;
+     target_os = "wasi",
+ )))]
+ use crate::fs::StatFs;
+-#[cfg(not(any(target_os = "espidf", target_os = "horizon", target_os = "vita")))]
++#[cfg(not(any(
++    target_os = "espidf",
++    target_os = "horizon",
++    target_os = "sylixos",
++    target_os = "vita"
++)))]
+ use crate::fs::Timestamps;
+ #[cfg(not(any(
+     target_os = "espidf",
+     target_os = "horizon",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi"
+ )))]
+@@ -204,6 +210,7 @@ fn openat_via_syscall(
+     }
+ }
+ 
++#[cfg(not(target_os = "sylixos"))]
+ pub(crate) fn openat(
+     dirfd: BorrowedFd<'_>,
+     path: &CStr,
+@@ -285,6 +292,7 @@ pub(crate) fn readlink(path: &CStr, buf: &mut [u8]) -> io::Result<usize> {
+     unsafe { ret_usize(c::readlink(c_str(path), buf.as_mut_ptr().cast(), buf.len()) as isize) }
+ }
+ 
++#[cfg(not(target_os = "sylixos"))]
+ #[inline]
+ pub(crate) unsafe fn readlinkat(
+     dirfd: BorrowedFd<'_>,
+@@ -298,6 +306,7 @@ pub(crate) fn mkdir(path: &CStr, mode: Mode) -> io::Result<()> {
+     unsafe { ret(c::mkdir(c_str(path), mode.bits() as c::mode_t)) }
+ }
+ 
++#[cfg(not(target_os = "sylixos"))]
+ pub(crate) fn mkdirat(dirfd: BorrowedFd<'_>, path: &CStr, mode: Mode) -> io::Result<()> {
+     unsafe {
+         ret(c::mkdirat(
+@@ -333,7 +342,7 @@ pub(crate) fn link(old_path: &CStr, new_path: &CStr) -> io::Result<()> {
+     unsafe { ret(c::link(c_str(old_path), c_str(new_path))) }
+ }
+ 
+-#[cfg(not(target_os = "espidf"))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos")))]
+ pub(crate) fn linkat(
+     old_dirfd: BorrowedFd<'_>,
+     old_path: &CStr,
+@@ -396,7 +405,7 @@ pub(crate) fn unlink(path: &CStr) -> io::Result<()> {
+     unsafe { ret(c::unlink(c_str(path))) }
+ }
+ 
+-#[cfg(not(target_os = "espidf"))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos")))]
+ pub(crate) fn unlinkat(dirfd: BorrowedFd<'_>, path: &CStr, flags: AtFlags) -> io::Result<()> {
+     // macOS ≤ 10.9 lacks `unlinkat`.
+     #[cfg(target_os = "macos")]
+@@ -444,6 +453,7 @@ pub(crate) fn rename(old_path: &CStr, new_path: &CStr) -> io::Result<()> {
+     unsafe { ret(c::rename(c_str(old_path), c_str(new_path))) }
+ }
+ 
++#[cfg(not(target_os = "sylixos"))]
+ pub(crate) fn renameat(
+     old_dirfd: BorrowedFd<'_>,
+     old_path: &CStr,
+@@ -623,6 +633,7 @@ pub(crate) fn symlink(old_path: &CStr, new_path: &CStr) -> io::Result<()> {
+     unsafe { ret(c::symlink(c_str(old_path), c_str(new_path))) }
+ }
+ 
++#[cfg(not(target_os = "sylixos"))]
+ pub(crate) fn symlinkat(
+     old_path: &CStr,
+     new_dirfd: BorrowedFd<'_>,
+@@ -724,7 +735,7 @@ pub(crate) fn lstat(path: &CStr) -> io::Result<Stat> {
+     }
+ }
+ 
+-#[cfg(not(target_os = "espidf"))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos")))]
+ pub(crate) fn statat(dirfd: BorrowedFd<'_>, path: &CStr, flags: AtFlags) -> io::Result<Stat> {
+     // See the comments in `fstat` about using `crate::fs::statx` here.
+     #[cfg(all(
+@@ -806,6 +817,7 @@ pub(crate) fn access(path: &CStr, access: Access) -> io::Result<()> {
+     target_os = "emscripten",
+     target_os = "espidf",
+     target_os = "horizon",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ pub(crate) fn accessat(
+@@ -873,7 +885,12 @@ pub(crate) fn accessat(
+     Ok(())
+ }
+ 
+-#[cfg(not(any(target_os = "espidf", target_os = "horizon", target_os = "vita")))]
++#[cfg(not(any(
++    target_os = "espidf",
++    target_os = "horizon",
++    target_os = "sylixos",
++    target_os = "vita"
++)))]
+ pub(crate) fn utimensat(
+     dirfd: BorrowedFd<'_>,
+     path: &CStr,
+@@ -1090,7 +1107,12 @@ pub(crate) fn chmod(path: &CStr, mode: Mode) -> io::Result<()> {
+     unsafe { ret(c::chmod(c_str(path), mode.bits() as c::mode_t)) }
+ }
+ 
+-#[cfg(not(any(linux_kernel, target_os = "espidf", target_os = "wasi")))]
++#[cfg(not(any(
++    linux_kernel,
++    target_os = "espidf",
++    target_os = "sylixos",
++    target_os = "wasi"
++)))]
+ pub(crate) fn chmodat(
+     dirfd: BorrowedFd<'_>,
+     path: &CStr,
+@@ -1168,7 +1190,7 @@ pub(crate) fn fclonefileat(
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "espidf", target_os = "wasi")))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos", target_os = "wasi")))]
+ pub(crate) fn chownat(
+     dirfd: BorrowedFd<'_>,
+     path: &CStr,
+@@ -1191,6 +1213,7 @@ pub(crate) fn chownat(
+ #[cfg(not(any(
+     target_os = "espidf",
+     target_os = "horizon",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi"
+ )))]
+@@ -1651,7 +1674,12 @@ fn libc_statvfs_to_statvfs(from: c::statvfs) -> StatVfs {
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "espidf", target_os = "horizon", target_os = "vita")))]
++#[cfg(not(any(
++    target_os = "espidf",
++    target_os = "horizon",
++    target_os = "sylixos",
++    target_os = "vita"
++)))]
+ pub(crate) fn futimens(fd: BorrowedFd<'_>, times: &Timestamps) -> io::Result<()> {
+     // Old 32-bit version: libc has `futimens` but it is not y2038 safe by
+     // default. But there may be a `__futimens64` we can use.
+@@ -2747,7 +2775,7 @@ mod tests {
+         // Assert that `Timestamps` has the expected layout. If we're not fixing
+         // y2038, libc's type should match ours. If we are, it's smaller.
+         #[cfg(not(fix_y2038))]
+-        static_assertions::assert_eq_size!([c::timespec; 2], Timestamps);
++        static_assertions::assert_eq_size!([c::timespec; 2], crate::fs::Timestamps);
+         #[cfg(fix_y2038)]
+         assert!(core::mem::size_of::<[c::timespec; 2]>() < core::mem::size_of::<Timestamps>());
+     }
+diff --git a/src/backend/libc/fs/types.rs b/src/backend/libc/fs/types.rs
+index 0d4fc22..9dc4012 100644
+--- a/src/backend/libc/fs/types.rs
++++ b/src/backend/libc/fs/types.rs
+@@ -30,7 +30,7 @@ bitflags! {
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "espidf", target_os = "horizon")))]
++#[cfg(not(any(target_os = "espidf", target_os = "horizon", target_os = "sylixos")))]
+ bitflags! {
+     /// `AT_*` constants for use with [`openat`], [`statat`], and other `*at`
+     /// functions.
+@@ -794,6 +794,7 @@ bitflags! {
+             target_os = "aix",
+             target_os = "haiku",
+             target_os = "hurd",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const KEEP_SIZE = bitcast!(c::FALLOC_FL_KEEP_SIZE);
+@@ -804,6 +805,7 @@ bitflags! {
+             target_os = "aix",
+             target_os = "haiku",
+             target_os = "hurd",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const PUNCH_HOLE = bitcast!(c::FALLOC_FL_PUNCH_HOLE);
+@@ -819,6 +821,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "l4re",
+             target_os = "linux",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const NO_HIDE_STALE = bitcast!(c::FALLOC_FL_NO_HIDE_STALE);
+@@ -830,6 +833,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "emscripten",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const COLLAPSE_RANGE = bitcast!(c::FALLOC_FL_COLLAPSE_RANGE);
+@@ -841,6 +845,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "emscripten",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const ZERO_RANGE = bitcast!(c::FALLOC_FL_ZERO_RANGE);
+@@ -852,6 +857,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "emscripten",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const INSERT_RANGE = bitcast!(c::FALLOC_FL_INSERT_RANGE);
+@@ -863,6 +869,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "emscripten",
++            target_os = "sylixos",
+             target_os = "wasi",
+         )))]
+         const UNSHARE_RANGE = bitcast!(c::FALLOC_FL_UNSHARE_RANGE);
+diff --git a/src/backend/libc/io/errno.rs b/src/backend/libc/io/errno.rs
+index 1418f74..2455bc2 100644
+--- a/src/backend/libc/io/errno.rs
++++ b/src/backend/libc/io/errno.rs
+@@ -284,6 +284,7 @@ impl Errno {
+         target_os = "l4re",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+         target_os = "wasi",
+     )))]
+@@ -351,6 +352,7 @@ impl Errno {
+         target_os = "hurd",
+         target_os = "l4re",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita",
+         target_os = "wasi",
+     )))]
+@@ -368,6 +370,7 @@ impl Errno {
+         target_os = "hurd",
+         target_os = "l4re",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita",
+         target_os = "wasi",
+     )))]
+@@ -385,6 +388,7 @@ impl Errno {
+         target_os = "hurd",
+         target_os = "l4re",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita",
+         target_os = "wasi",
+     )))]
+@@ -649,6 +653,7 @@ impl Errno {
+         target_os = "hurd",
+         target_os = "l4re",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita",
+         target_os = "wasi",
+     )))]
+@@ -936,6 +941,7 @@ impl Errno {
+         target_os = "l4re",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+         target_os = "wasi",
+     )))]
+diff --git a/src/backend/libc/io/syscalls.rs b/src/backend/libc/io/syscalls.rs
+index 4b44b1b..0b5ad24 100644
+--- a/src/backend/libc/io/syscalls.rs
++++ b/src/backend/libc/io/syscalls.rs
+@@ -10,6 +10,7 @@ use crate::fd::{AsFd as _, BorrowedFd, OwnedFd, RawFd};
+     target_os = "espidf",
+     target_os = "horizon",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi"
+ )))]
+@@ -100,6 +101,7 @@ pub(crate) fn writev(fd: BorrowedFd<'_>, bufs: &[IoSlice<'_>]) -> io::Result<usi
+     target_os = "horizon",
+     target_os = "nto",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ pub(crate) fn preadv(
+@@ -130,6 +132,7 @@ pub(crate) fn preadv(
+     target_os = "nto",
+     target_os = "horizon",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ pub(crate) fn pwritev(fd: BorrowedFd<'_>, bufs: &[IoSlice<'_>], offset: u64) -> io::Result<usize> {
+@@ -273,6 +276,7 @@ pub(crate) fn dup2(fd: BorrowedFd<'_>, new: &mut OwnedFd) -> io::Result<()> {
+     target_os = "horizon",
+     target_os = "nto",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi",
+ )))]
+diff --git a/src/backend/libc/mm/types.rs b/src/backend/libc/mm/types.rs
+index 6f7d24f..de3142e 100644
+--- a/src/backend/libc/mm/types.rs
++++ b/src/backend/libc/mm/types.rs
+@@ -89,6 +89,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const SHARED_VALIDATE = bitcast!(c::MAP_SHARED_VALIDATE);
+         /// `MAP_PRIVATE`
+@@ -103,6 +104,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const DENYWRITE = bitcast!(c::MAP_DENYWRITE);
+         /// `MAP_FIXED`
+@@ -120,6 +122,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const FIXED_NOREPLACE = bitcast!(c::MAP_FIXED_NOREPLACE);
+         /// `MAP_GROWSDOWN`
+@@ -132,6 +135,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const GROWSDOWN = bitcast!(c::MAP_GROWSDOWN);
+         /// `MAP_HUGETLB`
+@@ -144,6 +148,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const HUGETLB = bitcast!(c::MAP_HUGETLB);
+         /// `MAP_HUGE_2MB`
+@@ -159,6 +164,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const HUGE_2MB = bitcast!(c::MAP_HUGE_2MB);
+         /// `MAP_HUGE_1GB`
+@@ -174,6 +180,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const HUGE_1GB = bitcast!(c::MAP_HUGE_1GB);
+         /// `MAP_LOCKED`
+@@ -186,6 +193,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const LOCKED = bitcast!(c::MAP_LOCKED);
+         /// `MAP_NOCORE`
+@@ -213,6 +221,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const POPULATE = bitcast!(c::MAP_POPULATE);
+         /// `MAP_STACK`
+@@ -224,6 +233,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const STACK = bitcast!(c::MAP_STACK);
+         /// `MAP_PREFAULT_READ`
+@@ -242,6 +252,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+             all(
+                 linux_kernel,
+                 any(target_arch = "mips", target_arch = "mips32r6", target_arch = "mips64", target_arch = "mips64r6"),
+diff --git a/src/backend/libc/mod.rs b/src/backend/libc/mod.rs
+index b4fd3ef..7f29701 100644
+--- a/src/backend/libc/mod.rs
++++ b/src/backend/libc/mod.rs
+@@ -142,7 +142,7 @@ pub(crate) mod pipe;
+ #[cfg(feature = "process")]
+ pub(crate) mod process;
+ #[cfg(not(windows))]
+-#[cfg(not(target_os = "wasi"))]
++#[cfg(not(any(target_os = "sylixos", target_os = "wasi")))]
+ #[cfg(feature = "pty")]
+ pub(crate) mod pty;
+ #[cfg(not(windows))]
+diff --git a/src/backend/libc/net/addr.rs b/src/backend/libc/net/addr.rs
+index a9b5555..fbd0a92 100644
+--- a/src/backend/libc/net/addr.rs
++++ b/src/backend/libc/net/addr.rs
+@@ -22,7 +22,7 @@ use {crate::ffi::CString, alloc::borrow::Cow, alloc::vec::Vec};
+ #[doc(alias = "sockaddr_un")]
+ pub struct SocketAddrUnix {
+     pub(crate) unix: c::sockaddr_un,
+-    #[cfg(not(any(bsd, target_os = "haiku")))]
++    #[cfg(not(any(bsd, target_os = "haiku", target_os = "sylixos")))]
+     len: c::socklen_t,
+ }
+ 
+@@ -48,14 +48,14 @@ impl SocketAddrUnix {
+             unix.sun_path[i] = *b as c::c_char;
+         }
+ 
+-        #[cfg(any(bsd, target_os = "haiku"))]
++        #[cfg(any(bsd, target_os = "haiku", target_os = "sylixos"))]
+         {
+             unix.sun_len = (offsetof_sun_path() + bytes.len()).try_into().unwrap();
+         }
+ 
+         Ok(Self {
+             unix,
+-            #[cfg(not(any(bsd, target_os = "haiku")))]
++            #[cfg(not(any(bsd, target_os = "haiku", target_os = "sylixos")))]
+             len: (offsetof_sun_path() + bytes.len()).try_into().unwrap(),
+         })
+     }
+@@ -110,19 +110,26 @@ impl SocketAddrUnix {
+                 target_os = "horizon",
+                 target_os = "nto",
+                 target_os = "hurd",
++                target_os = "sylixos",
+             ))]
+             sun_len: 0,
+             #[cfg(target_os = "vita")]
+             ss_len: 0,
+             sun_family: c::AF_UNIX as _,
+-            #[cfg(any(bsd, target_os = "horizon", target_os = "nto"))]
++            #[cfg(any(
++                bsd,
++                target_os = "horizon",
++                target_os = "nto",
++                target_os = "sylixos"
++            ))]
+             sun_path: [0; 104],
+             #[cfg(not(any(
+                 bsd,
+                 target_os = "aix",
+                 target_os = "haiku",
+                 target_os = "horizon",
+-                target_os = "nto"
++                target_os = "nto",
++                target_os = "sylixos"
+             )))]
+             sun_path: [0; 108],
+             #[cfg(target_os = "haiku")]
+@@ -206,11 +213,11 @@ impl SocketAddrUnix {
+ 
+     #[inline]
+     pub(crate) fn addr_len(&self) -> SocketAddrLen {
+-        #[cfg(not(any(bsd, target_os = "haiku")))]
++        #[cfg(not(any(bsd, target_os = "haiku", target_os = "sylixos")))]
+         {
+             bitcast!(self.len)
+         }
+-        #[cfg(any(bsd, target_os = "haiku"))]
++        #[cfg(any(bsd, target_os = "haiku", target_os = "sylixos"))]
+         {
+             bitcast!(c::socklen_t::from(self.unix.sun_len))
+         }
+@@ -350,6 +357,7 @@ pub(crate) fn offsetof_sun_path() -> usize {
+             target_os = "horizon",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+         ))]
+         sun_len: 0_u8,
+         #[cfg(target_os = "vita")]
+@@ -361,6 +369,7 @@ pub(crate) fn offsetof_sun_path() -> usize {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita"
+         ))]
+         sun_family: 0_u8,
+@@ -371,17 +380,24 @@ pub(crate) fn offsetof_sun_path() -> usize {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita"
+         )))]
+         sun_family: 0_u16,
+-        #[cfg(any(bsd, target_os = "horizon", target_os = "nto"))]
++        #[cfg(any(
++            bsd,
++            target_os = "horizon",
++            target_os = "nto",
++            target_os = "sylixos"
++        ))]
+         sun_path: [0; 104],
+         #[cfg(not(any(
+             bsd,
+             target_os = "aix",
+             target_os = "haiku",
+             target_os = "horizon",
+-            target_os = "nto"
++            target_os = "nto",
++            target_os = "sylixos"
+         )))]
+         sun_path: [0; 108],
+         #[cfg(target_os = "haiku")]
+diff --git a/src/backend/libc/net/ext.rs b/src/backend/libc/net/ext.rs
+index efd2b31..f825626 100644
+--- a/src/backend/libc/net/ext.rs
++++ b/src/backend/libc/net/ext.rs
+@@ -85,6 +85,7 @@ pub(crate) const fn sockaddr_in6_new(
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita"
+     ))]
+     sin6_len: u8,
+@@ -102,6 +103,7 @@ pub(crate) const fn sockaddr_in6_new(
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita"
+         ))]
+         sin6_len,
+diff --git a/src/backend/libc/net/msghdr.rs b/src/backend/libc/net/msghdr.rs
+index f46ac7e..582debf 100644
+--- a/src/backend/libc/net/msghdr.rs
++++ b/src/backend/libc/net/msghdr.rs
+@@ -59,6 +59,7 @@ fn msg_iov_len(len: usize) -> c::c_int {
+     target_os = "haiku",
+     target_os = "hurd",
+     target_os = "nto",
++    target_os = "sylixos",
+ ))]
+ #[inline]
+ fn msg_control_len(len: usize) -> c::socklen_t {
+@@ -79,6 +80,7 @@ fn msg_control_len(len: usize) -> c::socklen_t {
+     target_os = "haiku",
+     target_os = "hurd",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi",
+ )))]
+diff --git a/src/backend/libc/net/read_sockaddr.rs b/src/backend/libc/net/read_sockaddr.rs
+index 51eae0f..6bf7aa7 100644
+--- a/src/backend/libc/net/read_sockaddr.rs
++++ b/src/backend/libc/net/read_sockaddr.rs
+@@ -25,6 +25,7 @@ pub(crate) struct sockaddr_header {
+         target_os = "espidf",
+         target_os = "haiku",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita"
+     ))]
+     sa_len: u8,
+@@ -34,6 +35,7 @@ pub(crate) struct sockaddr_header {
+         target_os = "espidf",
+         target_os = "haiku",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita"
+     ))]
+     sa_family: u8,
+@@ -43,6 +45,7 @@ pub(crate) struct sockaddr_header {
+         target_os = "espidf",
+         target_os = "haiku",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     sa_family: u16,
+@@ -64,6 +67,7 @@ pub(crate) unsafe fn read_sa_family(storage: *const c::sockaddr) -> u16 {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita"
+         ))]
+         sa_len: 0_u8,
+@@ -74,6 +78,7 @@ pub(crate) unsafe fn read_sa_family(storage: *const c::sockaddr) -> u16 {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita"
+         ))]
+         sa_family: 0_u8,
+@@ -84,12 +89,13 @@ pub(crate) unsafe fn read_sa_family(storage: *const c::sockaddr) -> u16 {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita"
+         )))]
+         sa_family: 0_u16,
+-        #[cfg(not(any(target_os = "haiku", target_os = "horizon")))]
++        #[cfg(not(any(target_os = "haiku", target_os = "horizon", target_os = "sylixos")))]
+         sa_data: [0; 14],
+-        #[cfg(target_os = "horizon")]
++        #[cfg(any(target_os = "horizon", target_os = "sylixos"))]
+         sa_data: [0; 26],
+         #[cfg(target_os = "haiku")]
+         sa_data: [0; 30],
+diff --git a/src/backend/libc/net/send_recv.rs b/src/backend/libc/net/send_recv.rs
+index 4b67f2c..d8967c5 100644
+--- a/src/backend/libc/net/send_recv.rs
++++ b/src/backend/libc/net/send_recv.rs
+@@ -23,10 +23,12 @@ bitflags! {
+             target_os = "horizon",
+             target_os = "hurd",
+             target_os = "redox",
++            target_os = "sylixos",
+             target_os = "vita",
+         )))]
+         const CONFIRM = bitcast!(c::MSG_CONFIRM);
+         /// `MSG_DONTROUTE`
++        #[cfg(not(target_os = "sylixos"))]
+         const DONTROUTE = bitcast!(c::MSG_DONTROUTE);
+         /// `MSG_DONTWAIT`
+         #[cfg(not(windows))]
+@@ -98,6 +100,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+             target_os = "vita",
+         )))]
+         const ERRQUEUE = bitcast!(c::MSG_ERRQUEUE);
+diff --git a/src/backend/libc/net/sockopt.rs b/src/backend/libc/net/sockopt.rs
+index 286adde..bfc15ba 100644
+--- a/src/backend/libc/net/sockopt.rs
++++ b/src/backend/libc/net/sockopt.rs
+@@ -30,6 +30,7 @@ use crate::net::xdp::{XdpMmapOffsets, XdpOptionsFlags, XdpRingOffset, XdpStatist
+     target_os = "horizon",
+     target_os = "netbsd",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ use crate::net::AddressFamily;
+@@ -395,6 +396,7 @@ pub(crate) fn socket_send_buffer_size(fd: BorrowedFd<'_>) -> io::Result<usize> {
+     target_os = "hurd",
+     target_os = "netbsd",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ pub(crate) fn socket_domain(fd: BorrowedFd<'_>) -> io::Result<AddressFamily> {
+@@ -904,6 +906,7 @@ pub(crate) fn ipv6_original_dst(fd: BorrowedFd<'_>) -> io::Result<SocketAddrV6>
+     target_os = "haiku",
+     target_os = "horizon",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ #[inline]
+@@ -918,6 +921,7 @@ pub(crate) fn set_ipv6_tclass(fd: BorrowedFd<'_>, value: u32) -> io::Result<()>
+     target_os = "haiku",
+     target_os = "horizon",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ #[inline]
+diff --git a/src/backend/libc/net/write_sockaddr.rs b/src/backend/libc/net/write_sockaddr.rs
+index 08f0464..34ef310 100644
+--- a/src/backend/libc/net/write_sockaddr.rs
++++ b/src/backend/libc/net/write_sockaddr.rs
+@@ -14,6 +14,7 @@ pub(crate) fn encode_sockaddr_v4(v4: &SocketAddrV4) -> c::sockaddr_in {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "nto",
++            target_os = "sylixos",
+             target_os = "vita",
+         ))]
+         sin_len: core::mem::size_of::<c::sockaddr_in>() as _,
+@@ -39,6 +40,7 @@ pub(crate) fn encode_sockaddr_v6(v6: &SocketAddrV6) -> c::sockaddr_in6 {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita"
+     ))]
+     {
+@@ -58,6 +60,7 @@ pub(crate) fn encode_sockaddr_v6(v6: &SocketAddrV6) -> c::sockaddr_in6 {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     {
+diff --git a/src/backend/libc/pipe/types.rs b/src/backend/libc/pipe/types.rs
+index 38e2551..cf90ea9 100644
+--- a/src/backend/libc/pipe/types.rs
++++ b/src/backend/libc/pipe/types.rs
+@@ -25,6 +25,7 @@ bitflags! {
+             target_os = "nto",
+             target_os = "openbsd",
+             target_os = "redox",
++            target_os = "sylixos",
+             target_os = "vita",
+         )))]
+         const DIRECT = bitcast!(c::O_DIRECT);
+diff --git a/src/backend/libc/process/syscalls.rs b/src/backend/libc/process/syscalls.rs
+index 9b9113b..9793ff0 100644
+--- a/src/backend/libc/process/syscalls.rs
++++ b/src/backend/libc/process/syscalls.rs
+@@ -537,7 +537,7 @@ unsafe fn cvt_waitid_status(status: MaybeUninit<c::siginfo_t>) -> Option<WaitIdS
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "redox", target_os = "wasi")))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos", target_os = "wasi")))]
+ #[inline]
+ pub(crate) fn getsid(pid: Option<Pid>) -> io::Result<Pid> {
+     unsafe {
+diff --git a/src/backend/libc/process/types.rs b/src/backend/libc/process/types.rs
+index 6097b46..9c685fd 100644
+--- a/src/backend/libc/process/types.rs
++++ b/src/backend/libc/process/types.rs
+@@ -68,6 +68,7 @@ pub enum Resource {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+     )))]
+     Locks = bitcast!(c::RLIMIT_LOCKS),
+     /// `RLIMIT_SIGPENDING`
+@@ -79,6 +80,7 @@ pub enum Resource {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+     )))]
+     Sigpending = bitcast!(c::RLIMIT_SIGPENDING),
+     /// `RLIMIT_MSGQUEUE`
+@@ -90,6 +92,7 @@ pub enum Resource {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+     )))]
+     Msgqueue = bitcast!(c::RLIMIT_MSGQUEUE),
+     /// `RLIMIT_NICE`
+@@ -101,6 +104,7 @@ pub enum Resource {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+     )))]
+     Nice = bitcast!(c::RLIMIT_NICE),
+     /// `RLIMIT_RTPRIO`
+@@ -112,6 +116,7 @@ pub enum Resource {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+     )))]
+     Rtprio = bitcast!(c::RLIMIT_RTPRIO),
+     /// `RLIMIT_RTTIME`
+@@ -125,6 +130,7 @@ pub enum Resource {
+         target_os = "haiku",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+     )))]
+     Rttime = bitcast!(c::RLIMIT_RTTIME),
+ }
+diff --git a/src/backend/libc/process/wait.rs b/src/backend/libc/process/wait.rs
+index 9f9810d..736242a 100644
+--- a/src/backend/libc/process/wait.rs
++++ b/src/backend/libc/process/wait.rs
+@@ -14,4 +14,14 @@ pub(crate) use c::{WCONTINUED, WUNTRACED};
+     target_os = "redox",
+     target_os = "wasi",
+ )))]
+-pub(crate) use c::{WEXITED, WNOWAIT, WSTOPPED};
++pub(crate) use c::{WEXITED, WSTOPPED};
++
++#[cfg(not(any(
++    target_os = "cygwin",
++    target_os = "horizon",
++    target_os = "openbsd",
++    target_os = "redox",
++    target_os = "sylixos",
++    target_os = "wasi",
++)))]
++pub(crate) use c::WNOWAIT;
+diff --git a/src/backend/libc/rand/syscalls.rs b/src/backend/libc/rand/syscalls.rs
+index ce17c6a..f7554a1 100644
+--- a/src/backend/libc/rand/syscalls.rs
++++ b/src/backend/libc/rand/syscalls.rs
+@@ -1,6 +1,6 @@
+ //! libc syscalls supporting `rustix::rand`.
+ 
+-#[cfg(linux_kernel)]
++#[cfg(any(linux_kernel, target_os = "sylixos"))]
+ use {crate::backend::c, crate::backend::conv::ret_usize, crate::io, crate::rand::GetRandomFlags};
+ 
+ #[cfg(linux_kernel)]
+@@ -12,3 +12,8 @@ pub(crate) unsafe fn getrandom(buf: (*mut u8, usize), flags: GetRandomFlags) ->
+ 
+     ret_usize(getrandom(buf.0.cast(), buf.1, flags.bits()))
+ }
++
++#[cfg(target_os = "sylixos")]
++pub(crate) unsafe fn getrandom(buf: (*mut u8, usize), flags: GetRandomFlags) -> io::Result<usize> {
++    ret_usize(c::getrandom(buf.0.cast(), buf.1, flags.bits()))
++}
+diff --git a/src/backend/libc/rand/types.rs b/src/backend/libc/rand/types.rs
+index 46690b5..1238434 100644
+--- a/src/backend/libc/rand/types.rs
++++ b/src/backend/libc/rand/types.rs
+@@ -1,9 +1,9 @@
+-#[cfg(linux_kernel)]
++#[cfg(any(linux_kernel, target_os = "sylixos"))]
+ use crate::backend::c;
+-#[cfg(linux_kernel)]
++#[cfg(any(linux_kernel, target_os = "sylixos"))]
+ use bitflags::bitflags;
+ 
+-#[cfg(linux_kernel)]
++#[cfg(any(linux_kernel, target_os = "sylixos"))]
+ bitflags! {
+     /// `GRND_*` flags for use with [`getrandom`].
+     ///
+@@ -16,6 +16,7 @@ bitflags! {
+         /// `GRND_NONBLOCK`
+         const NONBLOCK = c::GRND_NONBLOCK;
+         /// `GRND_INSECURE`
++        #[cfg(not(target_os = "sylixos"))]
+         const INSECURE = c::GRND_INSECURE;
+ 
+         /// <https://docs.rs/bitflags/*/bitflags/#externally-defined-flags>
+diff --git a/src/backend/libc/system/syscalls.rs b/src/backend/libc/system/syscalls.rs
+index d3aa9b5..5d28c8d 100644
+--- a/src/backend/libc/system/syscalls.rs
++++ b/src/backend/libc/system/syscalls.rs
+@@ -75,6 +75,7 @@ pub(crate) fn sethostname(name: &[u8]) -> io::Result<()> {
+     target_os = "horizon",
+     target_os = "redox",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi",
+ )))]
+diff --git a/src/backend/libc/termios/syscalls.rs b/src/backend/libc/termios/syscalls.rs
+index 5278a98..26c3cad 100644
+--- a/src/backend/libc/termios/syscalls.rs
++++ b/src/backend/libc/termios/syscalls.rs
+@@ -162,7 +162,7 @@ fn tcgetattr_fallback(
+     Ok(())
+ }
+ 
+-#[cfg(not(target_os = "wasi"))]
++#[cfg(not(any(target_os = "sylixos", target_os = "wasi")))]
+ pub(crate) fn tcgetpgrp(fd: BorrowedFd<'_>) -> io::Result<Pid> {
+     unsafe {
+         let pid = ret_pid_t(c::tcgetpgrp(borrowed_fd(fd)))?;
+@@ -178,7 +178,7 @@ pub(crate) fn tcgetpgrp(fd: BorrowedFd<'_>) -> io::Result<Pid> {
+     }
+ }
+ 
+-#[cfg(not(target_os = "wasi"))]
++#[cfg(not(any(target_os = "sylixos", target_os = "wasi")))]
+ pub(crate) fn tcsetpgrp(fd: BorrowedFd<'_>, pid: Pid) -> io::Result<()> {
+     unsafe { ret(c::tcsetpgrp(borrowed_fd(fd), pid.as_raw_nonzero().get())) }
+ }
+@@ -382,7 +382,19 @@ pub(crate) fn set_speed(termios: &mut Termios, arbitrary_speed: u32) -> io::Resu
+         None => return Err(io::Errno::INVAL),
+     };
+ 
+-    #[cfg(not(linux_kernel))]
++    #[cfg(target_os = "sylixos")]
++    unsafe {
++        ret(c::cfsetispeed(
++            as_mut_ptr(termios).cast(),
++            encoded_speed.into(),
++        ))?;
++        ret(c::cfsetospeed(
++            as_mut_ptr(termios).cast(),
++            encoded_speed.into(),
++        ))
++    }
++
++    #[cfg(not(any(linux_kernel, target_os = "sylixos")))]
+     unsafe {
+         ret(c::cfsetspeed(
+             as_mut_ptr(termios).cast(),
+diff --git a/src/event/mod.rs b/src/event/mod.rs
+index 29dfc22..375819d 100644
+--- a/src/event/mod.rs
++++ b/src/event/mod.rs
+@@ -6,7 +6,8 @@ pub mod epoll;
+     linux_kernel,
+     target_os = "freebsd",
+     target_os = "illumos",
+-    target_os = "espidf"
++    target_os = "espidf",
++    target_os = "sylixos"
+ ))]
+ mod eventfd;
+ #[cfg(bsd)]
+@@ -24,7 +25,8 @@ pub use crate::timespec::{Nsecs, Secs, Timespec};
+     linux_kernel,
+     target_os = "freebsd",
+     target_os = "illumos",
+-    target_os = "espidf"
++    target_os = "espidf",
++    target_os = "sylixos"
+ ))]
+ pub use eventfd::{eventfd, EventfdFlags};
+ #[cfg(not(any(windows, target_os = "redox", target_os = "wasi")))]
+diff --git a/src/fs/constants.rs b/src/fs/constants.rs
+index 097435e..17f5b99 100644
+--- a/src/fs/constants.rs
++++ b/src/fs/constants.rs
+@@ -158,17 +158,17 @@ mod tests {
+                 check_renamed_struct_field!(Stat, stat, __pad2);
+                 check_renamed_struct_field!(Stat, stat, st_blocks);
+                 check_renamed_struct_field!(Stat, stat, st_atime);
+-                #[cfg(not(target_os = "netbsd"))]
++                #[cfg(not(any(target_os = "netbsd", target_os = "sylixos")))]
+                 check_renamed_struct_field!(Stat, stat, st_atime_nsec);
+                 #[cfg(target_os = "netbsd")]
+                 check_renamed_struct_renamed_field!(Stat, stat, st_atime_nsec, st_atimensec);
+                 check_renamed_struct_field!(Stat, stat, st_mtime);
+-                #[cfg(not(target_os = "netbsd"))]
++                #[cfg(not(any(target_os = "netbsd", target_os = "sylixos")))]
+                 check_renamed_struct_field!(Stat, stat, st_mtime_nsec);
+                 #[cfg(target_os = "netbsd")]
+                 check_renamed_struct_renamed_field!(Stat, stat, st_mtime_nsec, st_mtimensec);
+                 check_renamed_struct_field!(Stat, stat, st_ctime);
+-                #[cfg(not(target_os = "netbsd"))]
++                #[cfg(not(any(target_os = "netbsd", target_os = "sylixos")))]
+                 check_renamed_struct_field!(Stat, stat, st_ctime_nsec);
+                 #[cfg(target_os = "netbsd")]
+                 check_renamed_struct_renamed_field!(Stat, stat, st_ctime_nsec, st_ctimensec);
+diff --git a/src/fs/fd.rs b/src/fs/fd.rs
+index 782a0f9..9e7e7af 100644
+--- a/src/fs/fd.rs
++++ b/src/fs/fd.rs
+@@ -210,7 +210,12 @@ pub fn fstatvfs<Fd: AsFd>(fd: Fd) -> io::Result<StatVfs> {
+ ///
+ /// [POSIX]: https://pubs.opengroup.org/onlinepubs/9799919799/functions/futimens.html
+ /// [Linux]: https://man7.org/linux/man-pages/man2/utimensat.2.html
+-#[cfg(not(any(target_os = "espidf", target_os = "horizon", target_os = "vita")))]
++#[cfg(not(any(
++    target_os = "espidf",
++    target_os = "horizon",
++    target_os = "sylixos",
++    target_os = "vita"
++)))]
+ #[inline]
+ pub fn futimens<Fd: AsFd>(fd: Fd, times: &Timestamps) -> io::Result<()> {
+     backend::fs::syscalls::futimens(fd.as_fd(), times)
+diff --git a/src/fs/mod.rs b/src/fs/mod.rs
+index d82633f..d302fab 100644
+--- a/src/fs/mod.rs
++++ b/src/fs/mod.rs
+@@ -1,6 +1,7 @@
+ //! Filesystem operations.
+ 
+ mod abs;
++#[cfg(not(target_os = "sylixos"))]
+ mod at;
+ mod constants;
+ #[cfg(linux_kernel)]
+@@ -53,7 +54,7 @@ mod raw_dir;
+ mod seek_from;
+ #[cfg(linux_kernel)]
+ mod sendfile;
+-#[cfg(not(target_os = "espidf"))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos")))]
+ mod special;
+ #[cfg(linux_kernel)]
+ mod statx;
+@@ -69,6 +70,7 @@ mod sync;
+ mod xattr;
+ 
+ pub use abs::*;
++#[cfg(not(target_os = "sylixos"))]
+ pub use at::*;
+ pub use constants::*;
+ #[cfg(linux_kernel)]
+@@ -119,7 +121,7 @@ pub use raw_dir::{RawDir, RawDirEntry};
+ pub use seek_from::SeekFrom;
+ #[cfg(linux_kernel)]
+ pub use sendfile::sendfile;
+-#[cfg(not(target_os = "espidf"))]
++#[cfg(not(any(target_os = "espidf", target_os = "sylixos")))]
+ pub use special::*;
+ #[cfg(linux_kernel)]
+ pub use statx::*;
+diff --git a/src/io/dup.rs b/src/io/dup.rs
+index 1d1a485..977c55c 100644
+--- a/src/io/dup.rs
++++ b/src/io/dup.rs
+@@ -116,6 +116,7 @@ pub fn dup2<Fd: AsFd>(fd: Fd, new: &mut OwnedFd) -> io::Result<()> {
+     target_os = "espidf",
+     target_os = "horizon",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi"
+ )))]
+diff --git a/src/io/read_write.rs b/src/io/read_write.rs
+index a2c13a9..d3bd3d8 100644
+--- a/src/io/read_write.rs
++++ b/src/io/read_write.rs
+@@ -220,6 +220,7 @@ pub fn writev<Fd: AsFd>(fd: Fd, bufs: &[IoSlice<'_>]) -> io::Result<usize> {
+     target_os = "horizon",
+     target_os = "nto",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ #[inline]
+@@ -258,6 +259,7 @@ pub fn preadv<Fd: AsFd>(fd: Fd, bufs: &mut [IoSliceMut<'_>], offset: u64) -> io:
+     target_os = "horizon",
+     target_os = "nto",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ #[inline]
+diff --git a/src/ioctl/mod.rs b/src/ioctl/mod.rs
+index 70c6905..733f952 100644
+--- a/src/ioctl/mod.rs
++++ b/src/ioctl/mod.rs
+@@ -337,7 +337,7 @@ type _Opcode = c::c_ulong;
+ type _Opcode = c::c_int;
+ 
+ // ESP-IDF uses a `c_uint`.
+-#[cfg(target_os = "espidf")]
++#[cfg(any(target_os = "espidf", target_os = "sylixos"))]
+ type _Opcode = c::c_uint;
+ 
+ // Windows has `ioctlsocket`, which uses `i32`.
+diff --git a/src/lib.rs b/src/lib.rs
+index 6d6ade9..220d2fb 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -267,7 +267,7 @@ pub mod pipe;
+ #[cfg_attr(docsrs, doc(cfg(feature = "process")))]
+ pub mod process;
+ #[cfg(not(windows))]
+-#[cfg(not(target_os = "wasi"))]
++#[cfg(not(any(target_os = "sylixos", target_os = "wasi")))]
+ #[cfg(feature = "pty")]
+ #[cfg_attr(docsrs, doc(cfg(feature = "pty")))]
+ pub mod pty;
+diff --git a/src/net/sockopt.rs b/src/net/sockopt.rs
+index 8faef75..3ce9f18 100644
+--- a/src/net/sockopt.rs
++++ b/src/net/sockopt.rs
+@@ -159,6 +159,7 @@ use crate::net::xdp::{XdpMmapOffsets, XdpOptionsFlags, XdpStatistics, XdpUmemReg
+     target_os = "horizon",
+     target_os = "netbsd",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ use crate::net::AddressFamily;
+@@ -581,6 +582,7 @@ pub fn socket_send_buffer_size<Fd: AsFd>(fd: Fd) -> io::Result<usize> {
+     target_os = "hurd",
+     target_os = "netbsd",
+     target_os = "nto",
++    target_os = "sylixos",
+     target_os = "vita",
+ )))]
+ #[inline]
+@@ -1402,6 +1404,7 @@ pub fn ipv6_original_dst<Fd: AsFd>(fd: Fd) -> io::Result<SocketAddrV6> {
+     target_os = "haiku",
+     target_os = "horizon",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ #[inline]
+@@ -1422,6 +1425,7 @@ pub fn set_ipv6_tclass<Fd: AsFd>(fd: Fd, value: u32) -> io::Result<()> {
+     target_os = "haiku",
+     target_os = "horizon",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ #[inline]
+diff --git a/src/net/types.rs b/src/net/types.rs
+index 8eca89c..2a17463 100644
+--- a/src/net/types.rs
++++ b/src/net/types.rs
+@@ -35,7 +35,8 @@ impl SocketType {
+         target_os = "espidf",
+         target_os = "haiku",
+         target_os = "horizon",
+-        target_os = "redox"
++        target_os = "redox",
++        target_os = "sylixos",
+     )))]
+     pub const RDM: Self = Self(c::SOCK_RDM as _);
+ 
+@@ -102,6 +103,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const NETLINK: Self = Self(c::AF_NETLINK as _);
+@@ -121,6 +123,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const AX25: Self = Self(c::AF_AX25 as _);
+@@ -131,6 +134,7 @@ impl AddressFamily {
+         target_os = "espidf",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const IPX: Self = Self(c::AF_IPX as _);
+@@ -139,6 +143,7 @@ impl AddressFamily {
+         target_os = "espidf",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const APPLETALK: Self = Self(c::AF_APPLETALK as _);
+@@ -155,6 +160,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const NETROM: Self = Self(c::AF_NETROM as _);
+@@ -171,6 +177,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const BRIDGE: Self = Self(c::AF_BRIDGE as _);
+@@ -187,6 +194,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ATMPVC: Self = Self(c::AF_ATMPVC as _);
+@@ -202,6 +210,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const X25: Self = Self(c::AF_X25 as _);
+@@ -218,6 +227,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ROSE: Self = Self(c::AF_ROSE as _);
+@@ -227,6 +237,7 @@ impl AddressFamily {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const DECnet: Self = Self(c::AF_DECnet as _);
+@@ -243,6 +254,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const NETBEUI: Self = Self(c::AF_NETBEUI as _);
+@@ -259,6 +271,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const SECURITY: Self = Self(c::AF_SECURITY as _);
+@@ -274,6 +287,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const KEY: Self = Self(c::AF_KEY as _);
+@@ -310,6 +324,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ASH: Self = Self(c::AF_ASH as _);
+@@ -326,6 +341,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ECONET: Self = Self(c::AF_ECONET as _);
+@@ -342,6 +358,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ATMSVC: Self = Self(c::AF_ATMSVC as _);
+@@ -358,6 +375,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const RDS: Self = Self(c::AF_RDS as _);
+@@ -367,6 +385,7 @@ impl AddressFamily {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const SNA: Self = Self(c::AF_SNA as _);
+@@ -382,6 +401,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const IRDA: Self = Self(c::AF_IRDA as _);
+@@ -398,6 +418,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const PPPOX: Self = Self(c::AF_PPPOX as _);
+@@ -414,6 +435,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const WANPIPE: Self = Self(c::AF_WANPIPE as _);
+@@ -430,6 +452,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const LLC: Self = Self(c::AF_LLC as _);
+@@ -462,6 +485,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const TIPC: Self = Self(c::AF_TIPC as _);
+@@ -492,6 +516,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const IUCV: Self = Self(c::AF_IUCV as _);
+@@ -508,6 +533,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const RXRPC: Self = Self(c::AF_RXRPC as _);
+@@ -522,6 +548,7 @@ impl AddressFamily {
+         target_os = "horizon",
+         target_os = "hurd",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ISDN: Self = Self(c::AF_ISDN as _);
+@@ -538,6 +565,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const PHONET: Self = Self(c::AF_PHONET as _);
+@@ -554,6 +582,7 @@ impl AddressFamily {
+         target_os = "hurd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const IEEE802154: Self = Self(c::AF_IEEE802154 as _);
+@@ -837,6 +866,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const EGP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_EGP as _));
+@@ -846,6 +876,7 @@ pub mod ipproto {
+         target_os = "espidf",
+         target_os = "haiku",
+         target_os = "horizon",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const PUP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_PUP as _));
+@@ -857,6 +888,7 @@ pub mod ipproto {
+         target_os = "espidf",
+         target_os = "haiku",
+         target_os = "horizon",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const IDP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_IDP as _));
+@@ -869,6 +901,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const TP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_TP as _));
+@@ -886,6 +919,7 @@ pub mod ipproto {
+         target_os = "nto",
+         target_os = "openbsd",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const DCCP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_DCCP as _));
+@@ -900,6 +934,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const RSVP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_RSVP as _));
+@@ -912,6 +947,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const GRE: Protocol = Protocol(new_raw_protocol(c::IPPROTO_GRE as _));
+@@ -922,6 +958,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const ESP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_ESP as _));
+@@ -932,6 +969,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const AH: Protocol = Protocol(new_raw_protocol(c::IPPROTO_AH as _));
+@@ -947,6 +985,7 @@ pub mod ipproto {
+         target_os = "horizon",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const MTP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_MTP as _));
+@@ -962,6 +1001,7 @@ pub mod ipproto {
+         target_os = "horizon",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const BEETPH: Protocol = Protocol(new_raw_protocol(c::IPPROTO_BEETPH as _));
+@@ -975,6 +1015,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const ENCAP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_ENCAP as _));
+@@ -987,6 +1028,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const PIM: Protocol = Protocol(new_raw_protocol(c::IPPROTO_PIM as _));
+@@ -1002,6 +1044,7 @@ pub mod ipproto {
+         target_os = "horizon",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const COMP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_COMP as _));
+@@ -1049,6 +1092,7 @@ pub mod ipproto {
+         target_os = "netbsd",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const MPLS: Protocol = Protocol(new_raw_protocol(c::IPPROTO_MPLS as _));
+@@ -1072,6 +1116,7 @@ pub mod ipproto {
+         target_os = "horizon",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const MPTCP: Protocol = Protocol(new_raw_protocol(c::IPPROTO_MPTCP as _));
+@@ -1082,6 +1127,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const FRAGMENT: Protocol = Protocol(new_raw_protocol(c::IPPROTO_FRAGMENT as _));
+@@ -1100,6 +1146,7 @@ pub mod ipproto {
+         target_os = "horizon",
+         target_os = "nto",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita",
+     )))]
+     pub const MH: Protocol = Protocol(new_raw_protocol(c::IPPROTO_MH as _));
+@@ -1110,6 +1157,7 @@ pub mod ipproto {
+         target_os = "haiku",
+         target_os = "horizon",
+         target_os = "redox",
++        target_os = "sylixos",
+         target_os = "vita"
+     )))]
+     pub const ROUTING: Protocol = Protocol(new_raw_protocol(c::IPPROTO_ROUTING as _));
+diff --git a/src/process/id.rs b/src/process/id.rs
+index 2e9a228..c5cd5c4 100644
+--- a/src/process/id.rs
++++ b/src/process/id.rs
+@@ -210,7 +210,7 @@ pub fn getpgrp() -> Pid {
+ /// [FreeBSD]: https://man.freebsd.org/cgi/man.cgi?query=getsid&sektion=2
+ /// [illumos]: https://www.illumos.org/man/2/getsid
+ /// [NetBSD]: https://man.netbsd.org/getsid.2
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ #[inline]
+ pub fn getsid(pid: Option<Pid>) -> io::Result<Pid> {
+     backend::process::syscalls::getsid(pid)
+diff --git a/src/process/ioctl.rs b/src/process/ioctl.rs
+index 94e4c13..ffad7f6 100644
+--- a/src/process/ioctl.rs
++++ b/src/process/ioctl.rs
+@@ -22,17 +22,35 @@ use backend::fd::AsFd;
+ /// [FreeBSD]: https://man.freebsd.org/cgi/man.cgi?query=tty&sektion=4
+ /// [NetBSD]: https://man.netbsd.org/tty.4
+ /// [OpenBSD]: https://man.openbsd.org/tty.4
+-#[cfg(not(any(windows, target_os = "aix", target_os = "redox", target_os = "wasi")))]
++#[cfg(not(any(
++    windows,
++    target_os = "aix",
++    target_os = "redox",
++    target_os = "sylixos",
++    target_os = "wasi"
++)))]
+ #[inline]
+ #[doc(alias = "TIOCSCTTY")]
+ pub fn ioctl_tiocsctty<Fd: AsFd>(fd: Fd) -> io::Result<()> {
+     unsafe { ioctl::ioctl(fd, Tiocsctty) }
+ }
+ 
+-#[cfg(not(any(windows, target_os = "aix", target_os = "redox", target_os = "wasi")))]
++#[cfg(not(any(
++    windows,
++    target_os = "aix",
++    target_os = "redox",
++    target_os = "sylixos",
++    target_os = "wasi"
++)))]
+ struct Tiocsctty;
+ 
+-#[cfg(not(any(windows, target_os = "aix", target_os = "redox", target_os = "wasi")))]
++#[cfg(not(any(
++    windows,
++    target_os = "aix",
++    target_os = "redox",
++    target_os = "sylixos",
++    target_os = "wasi"
++)))]
+ unsafe impl ioctl::Ioctl for Tiocsctty {
+     type Output = ();
+ 
+@@ -55,7 +73,13 @@ unsafe impl ioctl::Ioctl for Tiocsctty {
+ }
+ 
+ #[test]
+-#[cfg(not(any(windows, target_os = "aix", target_os = "redox", target_os = "wasi")))]
++#[cfg(not(any(
++    windows,
++    target_os = "aix",
++    target_os = "redox",
++    target_os = "sylixos",
++    target_os = "wasi"
++)))]
+ fn tiocsctty_argument_is_zero() {
+     use crate::ioctl::Ioctl;
+ 
+diff --git a/src/process/mod.rs b/src/process/mod.rs
+index ac4212f..6352fe2 100644
+--- a/src/process/mod.rs
++++ b/src/process/mod.rs
+@@ -21,6 +21,7 @@ mod id;
+     target_os = "aix",
+     target_os = "horizon",
+     target_os = "espidf",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ mod ioctl;
+@@ -83,6 +84,7 @@ pub use id::*;
+     target_os = "aix",
+     target_os = "espidf",
+     target_os = "horizon",
++    target_os = "sylixos",
+     target_os = "vita"
+ )))]
+ pub use ioctl::*;
+diff --git a/src/process/wait.rs b/src/process/wait.rs
+index 5a1a255..1f108dd 100644
+--- a/src/process/wait.rs
++++ b/src/process/wait.rs
+@@ -63,7 +63,7 @@ bitflags! {
+         #[cfg(not(target_os = "cygwin"))]
+         const EXITED = bitcast!(backend::process::wait::WEXITED);
+         /// Keep processed in a waitable state.
+-        #[cfg(not(target_os = "cygwin"))]
++        #[cfg(not(any(target_os = "cygwin", target_os = "sylixos")))]
+         const NOWAIT = bitcast!(backend::process::wait::WNOWAIT);
+         /// Wait for processes that have been stopped.
+         #[cfg(not(target_os = "cygwin"))]
+diff --git a/src/rand/mod.rs b/src/rand/mod.rs
+index e767c59..213abf4 100644
+--- a/src/rand/mod.rs
++++ b/src/rand/mod.rs
+@@ -1,7 +1,7 @@
+ //! Random-related operations.
+ 
+-#[cfg(linux_kernel)]
++#[cfg(any(linux_kernel, target_os = "sylixos"))]
+ mod getrandom;
+ 
+-#[cfg(linux_kernel)]
++#[cfg(any(linux_kernel, target_os = "sylixos"))]
+ pub use getrandom::{getrandom, GetRandomFlags};
+diff --git a/src/signal.rs b/src/signal.rs
+index e69c64b..7015d72 100644
+--- a/src/signal.rs
++++ b/src/signal.rs
+@@ -95,6 +95,7 @@ impl Signal {
+         target_os = "horizon",
+         target_os = "hurd",
+         target_os = "nto",
++        target_os = "sylixos",
+         target_os = "vita",
+         all(
+             linux_kernel,
+@@ -316,6 +317,7 @@ impl Signal {
+                 target_os = "horizon",
+                 target_os = "hurd",
+                 target_os = "nto",
++                target_os = "sylixos",
+                 target_os = "vita",
+                 all(
+                     linux_kernel,
+@@ -424,6 +426,7 @@ impl fmt::Debug for Signal {
+                 target_os = "horizon",
+                 target_os = "hurd",
+                 target_os = "nto",
++                target_os = "sylixos",
+                 target_os = "vita",
+                 all(
+                     linux_kernel,
+diff --git a/src/system.rs b/src/system.rs
+index d3cad44..02f705b 100644
+--- a/src/system.rs
++++ b/src/system.rs
+@@ -187,6 +187,7 @@ pub fn sethostname(name: &[u8]) -> io::Result<()> {
+     target_os = "illumos",
+     target_os = "redox",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "wasi",
+ )))]
+diff --git a/src/termios/ioctl.rs b/src/termios/ioctl.rs
+index 2294556..d1a9bc6 100644
+--- a/src/termios/ioctl.rs
++++ b/src/termios/ioctl.rs
+@@ -25,6 +25,7 @@ use backend::c;
+     windows,
+     target_os = "horizon",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "wasi"
+ )))]
+ #[inline]
+@@ -53,6 +54,7 @@ pub fn ioctl_tiocexcl<Fd: AsFd>(fd: Fd) -> io::Result<()> {
+     windows,
+     target_os = "horizon",
+     target_os = "redox",
++    target_os = "sylixos",
+     target_os = "wasi"
+ )))]
+ #[inline]
+diff --git a/src/termios/mod.rs b/src/termios/mod.rs
+index 98efb9b..6e75a2f 100644
+--- a/src/termios/mod.rs
++++ b/src/termios/mod.rs
+@@ -13,6 +13,7 @@
+     target_os = "cygwin",
+     target_os = "espidf",
+     target_os = "haiku",
++    target_os = "sylixos",
+     target_os = "wasi",
+ )))]
+ mod ioctl;
+@@ -27,6 +28,7 @@ mod types;
+     target_os = "cygwin",
+     target_os = "espidf",
+     target_os = "haiku",
++    target_os = "sylixos",
+     target_os = "wasi",
+ )))]
+ pub use ioctl::*;
+diff --git a/src/termios/tc.rs b/src/termios/tc.rs
+index c21b3dc..183fbc3 100644
+--- a/src/termios/tc.rs
++++ b/src/termios/tc.rs
+@@ -66,7 +66,7 @@ pub fn tcgetwinsize<Fd: AsFd>(fd: Fd) -> io::Result<Winsize> {
+ ///
+ /// [POSIX]: https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcgetpgrp.html
+ /// [Linux]: https://man7.org/linux/man-pages/man3/tcgetpgrp.3.html
+-#[cfg(not(any(windows, target_os = "wasi")))]
++#[cfg(not(any(windows, target_os = "sylixos", target_os = "wasi")))]
+ #[inline]
+ #[doc(alias = "TIOCGPGRP")]
+ pub fn tcgetpgrp<Fd: AsFd>(fd: Fd) -> io::Result<Pid> {
+@@ -83,7 +83,7 @@ pub fn tcgetpgrp<Fd: AsFd>(fd: Fd) -> io::Result<Pid> {
+ ///
+ /// [POSIX]: https://pubs.opengroup.org/onlinepubs/9799919799/functions/tcsetpgrp.html
+ /// [Linux]: https://man7.org/linux/man-pages/man3/tcsetpgrp.3.html
+-#[cfg(not(any(windows, target_os = "wasi")))]
++#[cfg(not(any(windows, target_os = "sylixos", target_os = "wasi")))]
+ #[inline]
+ #[doc(alias = "TIOCSPGRP")]
+ pub fn tcsetpgrp<Fd: AsFd>(fd: Fd, pid: Pid) -> io::Result<()> {
+diff --git a/src/termios/types.rs b/src/termios/types.rs
+index 5e09f76..01c320b 100644
+--- a/src/termios/types.rs
++++ b/src/termios/types.rs
+@@ -38,7 +38,8 @@ pub struct Termios {
+         target_env = "newlib",
+         target_os = "fuchsia",
+         target_os = "haiku",
+-        target_os = "redox"
++        target_os = "redox",
++        target_os = "sylixos"
+     ))]
+     pub line_discipline: u8,
+ 
+@@ -60,14 +61,24 @@ pub struct Termios {
+     ///
+     /// On Linux and BSDs, this is the arbitrary integer speed value. On all
+     /// other platforms, this is the encoded speed value.
+-    #[cfg(not(any(solarish, all(libc, target_env = "newlib"), target_os = "aix")))]
++    #[cfg(not(any(
++        solarish,
++        all(libc, target_env = "newlib"),
++        target_os = "aix",
++        target_os = "sylixos"
++    )))]
+     pub(crate) input_speed: c::speed_t,
+ 
+     /// See the `output_speed` and `set_output_seed` functions.
+     ///
+     /// On Linux and BSDs, this is the integer speed value. On all other
+     /// platforms, this is the encoded speed value.
+-    #[cfg(not(any(solarish, all(libc, target_env = "newlib"), target_os = "aix")))]
++    #[cfg(not(any(
++        solarish,
++        all(libc, target_env = "newlib"),
++        target_os = "aix",
++        target_os = "sylixos"
++    )))]
+     pub(crate) output_speed: c::speed_t,
+ 
+     /// How are various special control codes handled?
+@@ -106,7 +117,12 @@ impl Termios {
+         }
+ 
+         // On illumos, `input_speed` is not present.
+-        #[cfg(any(solarish, all(libc, target_env = "newlib"), target_os = "aix"))]
++        #[cfg(any(
++            solarish,
++            all(libc, target_env = "newlib"),
++            target_os = "aix",
++            target_os = "sylixos"
++        ))]
+         unsafe {
+             speed::decode(c::cfgetispeed(crate::utils::as_ptr(self).cast())).unwrap()
+         }
+@@ -117,7 +133,8 @@ impl Termios {
+             bsd,
+             solarish,
+             all(libc, target_env = "newlib"),
+-            target_os = "aix"
++            target_os = "aix",
++            target_os = "sylixos"
+         )))]
+         {
+             speed::decode(self.input_speed).unwrap()
+@@ -139,7 +156,12 @@ impl Termios {
+         }
+ 
+         // On illumos, `output_speed` is not present.
+-        #[cfg(any(solarish, all(libc, target_env = "newlib"), target_os = "aix"))]
++        #[cfg(any(
++            solarish,
++            all(libc, target_env = "newlib"),
++            target_os = "aix",
++            target_os = "sylixos"
++        ))]
+         unsafe {
+             speed::decode(c::cfgetospeed(crate::utils::as_ptr(self).cast())).unwrap()
+         }
+@@ -150,7 +172,8 @@ impl Termios {
+             bsd,
+             solarish,
+             all(libc, target_env = "newlib"),
+-            target_os = "aix"
++            target_os = "aix",
++            target_os = "sylixos"
+         )))]
+         {
+             speed::decode(self.output_speed).unwrap()
+@@ -232,7 +255,8 @@ impl core::fmt::Debug for Termios {
+             target_env = "newlib",
+             target_os = "fuchsia",
+             target_os = "haiku",
+-            target_os = "redox"
++            target_os = "redox",
++            target_os = "sylixos"
+         ))]
+         {
+             d.field("line_discipline", &SpecialCode(self.line_discipline));
+@@ -304,6 +328,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "hurd",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const IUTF8 = c::IUTF8;
+ 
+@@ -625,6 +650,7 @@ bitflags! {
+             target_os = "hurd",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const CMSPAR = c::CMSPAR;
+ 
+@@ -669,6 +695,7 @@ bitflags! {
+             target_os = "haiku",
+             target_os = "nto",
+             target_os = "redox",
++            target_os = "sylixos",
+         )))]
+         const EXTPROC = c::EXTPROC;
+ 
+@@ -1566,7 +1593,8 @@ mod tests {
+                 target_env = "newlib",
+                 target_os = "fuchsia",
+                 target_os = "haiku",
+-                target_os = "redox"
++                target_os = "redox",
++                target_os = "sylixos"
+             ))]
+             check_renamed_struct_renamed_field!(Termios, termios, line_discipline, c_line);
+             check_renamed_struct_renamed_field!(Termios, termios, special_codes, c_cc);
+@@ -1575,7 +1603,8 @@ mod tests {
+                 solarish,
+                 target_os = "aix",
+                 target_os = "emscripten",
+-                target_os = "fuchsia"
++                target_os = "fuchsia",
++                target_os = "sylixos"
+             )))]
+             {
+                 check_renamed_struct_renamed_field!(Termios, termios, input_speed, c_ispeed);
+@@ -1600,6 +1629,7 @@ mod tests {
+         target_os = "emscripten",
+         target_os = "haiku",
+         target_os = "redox",
++        target_os = "sylixos",
+     )))]
+     fn termios_legacy() {
+         // Check that our doc aliases above are correct.

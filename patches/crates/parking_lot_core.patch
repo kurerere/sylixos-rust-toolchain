@@ -1,0 +1,145 @@
+diff --git a/build.rs b/build.rs
+index ce0fb8c..bdc8b54 100644
+--- a/build.rs
++++ b/build.rs
+@@ -4,6 +4,7 @@
+ fn main() {
+     println!("cargo:rerun-if-changed=build.rs");
+     println!("cargo:rustc-check-cfg=cfg(tsan_enabled)");
++    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
+     let sanitizer_list = std::env::var("CARGO_CFG_SANITIZE").unwrap_or_default();
+     if sanitizer_list.contains("thread") {
+         println!("cargo:rustc-cfg=tsan_enabled");
+diff --git a/src/thread_parker/mod.rs b/src/thread_parker/mod.rs
+index 2a436f7..d1f478c 100644
+--- a/src/thread_parker/mod.rs
++++ b/src/thread_parker/mod.rs
+@@ -54,6 +54,9 @@ cfg_if! {
+     if #[cfg(any(target_os = "linux", target_os = "android"))] {
+         #[path = "linux.rs"]
+         mod imp;
++    } else if #[cfg(target_os = "sylixos")] {
++        #[path = "sylixos.rs"]
++        mod imp;
+     } else if #[cfg(unix)] {
+         #[path = "unix.rs"]
+         mod imp;
+diff --git b/src/thread_parker/sylixos.rs b/src/thread_parker/sylixos.rs
+new file mode 100644
+index 0000000..1c15142
+--- /dev/null
++++ b/src/thread_parker/sylixos.rs
+@@ -0,0 +1,113 @@
++use core::sync::atomic::{AtomicI32, AtomicU64, Ordering};
++use std::thread;
++use std::time::{Duration, Instant};
++
++fn vutex_tick_hz() -> u64 {
++    static HZ: AtomicU64 = AtomicU64::new(0);
++    let cached = HZ.load(Ordering::Relaxed);
++    if cached != 0 {
++        return cached;
++    }
++    let raw = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
++    let hz = if raw > 0 { raw as u64 } else { 1000 };
++    HZ.store(hz, Ordering::Relaxed);
++    hz
++}
++
++pub struct ThreadParker {
++    futex: AtomicI32,
++}
++
++impl super::ThreadParkerT for ThreadParker {
++    type UnparkHandle = UnparkHandle;
++
++    const IS_CHEAP_TO_CONSTRUCT: bool = true;
++
++    #[inline]
++    fn new() -> ThreadParker {
++        ThreadParker {
++            futex: AtomicI32::new(0),
++        }
++    }
++
++    #[inline]
++    unsafe fn prepare_park(&self) {
++        self.futex.store(1, Ordering::Relaxed);
++    }
++
++    #[inline]
++    unsafe fn timed_out(&self) -> bool {
++        self.futex.load(Ordering::Relaxed) != 0
++    }
++
++    #[inline]
++    unsafe fn park(&self) {
++        while self.futex.load(Ordering::Acquire) != 0 {
++            self.vutex_wait(None);
++        }
++    }
++
++    #[inline]
++    unsafe fn park_until(&self, timeout: Instant) -> bool {
++        while self.futex.load(Ordering::Acquire) != 0 {
++            let now = Instant::now();
++            if timeout <= now {
++                return false;
++            }
++            self.vutex_wait(Some(timeout - now));
++        }
++        true
++    }
++
++    #[inline]
++    unsafe fn unpark_lock(&self) -> UnparkHandle {
++        self.futex.store(0, Ordering::Release);
++        UnparkHandle { futex: &self.futex }
++    }
++}
++
++impl ThreadParker {
++    #[inline]
++    fn vutex_wait(&self, timeout: Option<Duration>) {
++        let ptr = &self.futex as *const AtomicI32 as *mut libc::c_int;
++        let ul_timeout = match timeout {
++            None => libc::LW_OPTION_WAIT_INFINITE,
++            Some(d) => {
++                if d.is_zero() {
++                    return;
++                }
++                let hz = vutex_tick_hz() as u128;
++                let max_finite = (libc::c_ulong::MAX - 1) as u128;
++                let ticks = d
++                    .as_nanos()
++                    .saturating_mul(hz)
++                    .div_ceil(1_000_000_000)
++                    .saturating_add(1)
++                    .clamp(1, max_finite);
++                ticks as libc::c_ulong
++            }
++        };
++        let _ = unsafe {
++            libc::API_VutexPendEx(ptr, libc::LW_OPTION_VUTEX_NOT_EQU, 1, ul_timeout)
++        };
++    }
++}
++
++pub struct UnparkHandle {
++    futex: *const AtomicI32,
++}
++
++impl super::UnparkHandleT for UnparkHandle {
++    #[inline]
++    unsafe fn unpark(self) {
++        let flags = libc::LW_OPTION_VUTEX_FLAG_DONTSET
++            | libc::LW_OPTION_VUTEX_FLAG_DEEPWAKE
++            | libc::LW_OPTION_VUTEX_FLAG_WAKEALL;
++        let _ = libc::API_VutexPostEx(self.futex as *mut libc::c_int, 0, flags);
++    }
++}
++
++#[inline]
++pub fn thread_yield() {
++    thread::yield_now();
++}

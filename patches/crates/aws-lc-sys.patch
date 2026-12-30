@@ -1,0 +1,284 @@
+diff --git a/aws-lc/CMakeLists.txt b/aws-lc/CMakeLists.txt
+index 1afae2a..ce6ab81 100644
+--- a/aws-lc/CMakeLists.txt
++++ b/aws-lc/CMakeLists.txt
+@@ -1496,7 +1496,7 @@ endif()
+ # package does not work with Android, but Android does not require any extra
+ # parameters to link pthreads. Emscripten provides its own pthread implementation
+ # via Web Workers and SharedArrayBuffer, configured through compiler flags.
+-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Generic|Android|Emscripten)$")
++if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Generic|Android|Emscripten|SylixOS)$")
+   find_package(Threads REQUIRED)
+   set(AWSLC_LINK_THREADS TRUE)
+   # CMAKE_THREAD_LIBS_INIT contains the actual linker flags (e.g., -lpthread)
+diff --git a/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_sysreg.c b/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_sysreg.c
+index 93a6664..7e19838 100644
+--- a/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_sysreg.c
++++ b/aws-lc/crypto/fipsmodule/cpucap/cpu_aarch64_sysreg.c
+@@ -4,7 +4,7 @@
+ #include "../../internal.h"
+ 
+ #if defined(OPENSSL_AARCH64) && !defined(OPENSSL_STATIC_ARMCAP) && \
+-    defined(ANDROID_BAREMETAL)
++    (defined(ANDROID_BAREMETAL) || defined(OPENSSL_SYLIXOS))
+ 
+ #include <openssl/arm_arch.h>
+ 
+@@ -13,15 +13,33 @@
+ #define ID_AA64ISAR0_EL1_AES 1
+ #define ID_AA64ISAR0_EL1_SHA1 2
+ #define ID_AA64ISAR0_EL1_SHA2 3
++#define ID_AA64ISAR0_EL1_SHA3 8
++#define ID_AA64ISAR0_EL1_RNDR 15
+ 
+ #define NBITS_ID_FIELD 4
+ 
++#if defined(OPENSSL_SYLIXOS)
++__attribute__((noinline))
++static uint64_t read_id_aa64pfr0_el1(void) {
++  register uint64_t r __asm__("x0");
++  __asm__ volatile("mrs x0, id_aa64pfr0_el1" : "=r"(r));
++  return r;
++}
++
++__attribute__((noinline))
++static uint64_t read_id_aa64isar0_el1(void) {
++  register uint64_t r __asm__("x0");
++  __asm__ volatile("mrs x0, id_aa64isar0_el1" : "=r"(r));
++  return r;
++}
++#else
+ #define READ_SYSREG(name)                \
+   ({                                     \
+     uint64_t _r;                         \
+     __asm__("mrs %0, " name : "=r"(_r)); \
+     _r;                                  \
+   })
++#endif
+ 
+ static unsigned get_id_field(uint64_t reg, unsigned field) {
+   return (reg >> (field * NBITS_ID_FIELD)) & ((1 << NBITS_ID_FIELD) - 1);
+@@ -39,7 +57,11 @@ static int get_signed_id_field(uint64_t reg, unsigned field) {
+ static uint32_t read_armcap(void) {
+   uint32_t armcap = ARMV7_NEON;
+ 
++#if defined(OPENSSL_SYLIXOS)
++  uint64_t id_aa64pfr0_el1 = read_id_aa64pfr0_el1();
++#else
+   uint64_t id_aa64pfr0_el1 = READ_SYSREG("id_aa64pfr0_el1");
++#endif
+ 
+   if (get_signed_id_field(id_aa64pfr0_el1, ID_AA64PFR0_EL1_ADVSIMD) < 0) {
+     // If AdvSIMD ("NEON") is missing, don't report other features either.
+@@ -47,7 +69,11 @@ static uint32_t read_armcap(void) {
+     return 0;
+   }
+ 
++#if defined(OPENSSL_SYLIXOS)
++  uint64_t id_aa64isar0_el1 = read_id_aa64isar0_el1();
++#else
+   uint64_t id_aa64isar0_el1 = READ_SYSREG("id_aa64isar0_el1");
++#endif
+ 
+   unsigned aes = get_id_field(id_aa64isar0_el1, ID_AA64ISAR0_EL1_AES);
+   if (aes > 0) {
+@@ -70,9 +96,26 @@ static uint32_t read_armcap(void) {
+     armcap |= ARMV8_SHA512;
+   }
+ 
++#if defined(OPENSSL_SYLIXOS)
++  unsigned sha3 = get_id_field(id_aa64isar0_el1, ID_AA64ISAR0_EL1_SHA3);
++  if (sha3 > 0) {
++    armcap |= ARMV8_SHA3;
++  }
++
++  unsigned rndr = get_id_field(id_aa64isar0_el1, ID_AA64ISAR0_EL1_RNDR);
++  if (rndr > 0) {
++    armcap |= ARMV8_RNG;
++  }
++#endif
++
+   return armcap;
+ }
+ 
+-void OPENSSL_cpuid_setup(void) { OPENSSL_armcap_P |= read_armcap(); }
++void OPENSSL_cpuid_setup(void) {
++  OPENSSL_armcap_P |= read_armcap();
++#if defined(OPENSSL_SYLIXOS)
++  OPENSSL_cpucap_initialized = 1;
++#endif
++}
+ 
+-#endif  // OPENSSL_AARCH64 && !OPENSSL_STATIC_ARMCAP && ANDROID_BAREMETAL
++#endif  // OPENSSL_AARCH64 && !OPENSSL_STATIC_ARMCAP && (ANDROID_BAREMETAL || OPENSSL_SYLIXOS)
+diff --git a/aws-lc/crypto/internal.h b/aws-lc/crypto/internal.h
+index f0ce5f5..4ea18f9 100644
+--- a/aws-lc/crypto/internal.h
++++ b/aws-lc/crypto/internal.h
+@@ -1335,7 +1335,7 @@ OPENSSL_EXPORT int OPENSSL_vasprintf_internal(char **str, const char *format,
+ // Windows doesn't really support weak symbols as of May 2019, and Clang on
+ // Windows will emit strong symbols instead. See
+ // https://bugs.llvm.org/show_bug.cgi?id=37598
+-#if defined(__ELF__) && defined(__GNUC__)
++#if defined(__ELF__) && defined(__GNUC__) && !defined(OPENSSL_SYLIXOS)
+ #define WEAK_SYMBOL_FUNC(rettype, name, args) \
+ rettype name args __attribute__((weak));
+ #else
+diff --git a/aws-lc/crypto/rand_extra/getentropy.c b/aws-lc/crypto/rand_extra/getentropy.c
+index 6c2e6eb..1860d55 100644
+--- a/aws-lc/crypto/rand_extra/getentropy.c
++++ b/aws-lc/crypto/rand_extra/getentropy.c
+@@ -17,7 +17,7 @@
+ #include <stdlib.h>
+ #include <unistd.h>
+ 
+-#if defined(OPENSSL_MACOS)
++#if defined(OPENSSL_MACOS) || defined(OPENSSL_SYLIXOS)
+ // MacOS does not declare getentropy in uinstd.h like other OS's. 
+ #include <sys/random.h>
+ #endif
+diff --git a/aws-lc/crypto/rand_extra/internal.h b/aws-lc/crypto/rand_extra/internal.h
+index 55ae272..f82c520 100644
+--- a/aws-lc/crypto/rand_extra/internal.h
++++ b/aws-lc/crypto/rand_extra/internal.h
+@@ -13,6 +13,7 @@
+ #elif defined(OPENSSL_MACOS) || defined(OPENSSL_OPENBSD) || \
+     defined(OPENSSL_FREEBSD)  || defined(OPENSSL_NETBSD) || \
+     defined(OPENSSL_SOLARIS) || defined(OPENSSL_WASM) || \
++    defined(OPENSSL_SYLIXOS) || \
+     (defined(OPENSSL_LINUX) && !defined(HAVE_LINUX_RANDOM_H))
+ #define OPENSSL_RAND_GETENTROPY
+ // OPENSSL_APPLE is always defined when OPENSSL_MACOS is defined, so this
+diff --git a/aws-lc/crypto/ube/fork_ube_detect.c b/aws-lc/crypto/ube/fork_ube_detect.c
+index cef7da7..7ce3b22 100644
+--- a/aws-lc/crypto/ube/fork_ube_detect.c
++++ b/aws-lc/crypto/ube/fork_ube_detect.c
+@@ -25,7 +25,7 @@
+   // (enables __BSD_VISIBLE). Without the below line, <sys/mman.h> cannot be
+   // imported (it requires __BSD_VISIBLE).
+   #undef _POSIX_C_SOURCE
+-#elif defined(OPENSSL_WINDOWS) || defined(OPENSSL_TRUSTY)
++#elif defined(OPENSSL_WINDOWS) || defined(OPENSSL_TRUSTY) || defined(OPENSSL_SYLIXOS)
+   #define AWSLC_PLATFORM_DOES_NOT_FORK
+ #endif
+ 
+diff --git a/aws-lc/include/openssl/thread.h b/aws-lc/include/openssl/thread.h
+index ab6f6d6..dd2c15a 100644
+--- a/aws-lc/include/openssl/thread.h
++++ b/aws-lc/include/openssl/thread.h
+@@ -25,7 +25,7 @@ typedef union crypto_mutex_st {
+   void *handle;
+ } CRYPTO_MUTEX;
+ #elif !defined(__GLIBC__)
+-#if defined(OPENSSL_OPENBSD)
++#if defined(OPENSSL_OPENBSD) || defined(OPENSSL_SYLIXOS)
+ #include <pthread.h>
+ #endif
+ typedef pthread_rwlock_t CRYPTO_MUTEX;
+diff --git a/builder/cc_builder.rs b/builder/cc_builder.rs
+index 34b309d..859ff54 100644
+--- a/builder/cc_builder.rs
++++ b/builder/cc_builder.rs
+@@ -299,16 +299,19 @@ impl CcBuilder {
+             build_options.push(BuildOption::flag("-Wno-unused-parameter"));
+             // On emscripten, `-pthread` forces a shared-memory wasm module
+             // (requires SharedArrayBuffer); build single-threaded instead.
+-            if target_os() != "emscripten" {
++            if target_os() != "emscripten" && target_os() != "sylixos" {
+                 build_options.push(BuildOption::flag("-pthread"));
+             }
++            if target_os() == "sylixos" && target_arch() == "aarch64" {
++                build_options.push(BuildOption::flag("-mno-outline-atomics"));
++            }
+             if target_os() == "linux" || target_os() == "emscripten" {
+                 build_options.push(BuildOption::define("_XOPEN_SOURCE", "700"));
+             } else if target_os() == "nto" || target_os() == "qnx" {
+                 // QNX hides POSIX extensions such as PTHREAD_RWLOCK_INITIALIZER and
+                 // struct in6_addr unless _QNX_SOURCE is defined.
+                 build_options.push(BuildOption::define("_QNX_SOURCE", "1"));
+-            } else if target_vendor() != "apple" {
++            } else if target_vendor() != "apple" && target_os() != "sylixos" {
+                 // Needed by illumos
+                 build_options.push(BuildOption::define("__EXTENSIONS__", "1"));
+             }
+@@ -396,7 +399,7 @@ impl CcBuilder {
+         // Add --noexecstack flag for assembly files to prevent executable stacks
+         // This matches the behavior of AWS-LC's CMake build which uses -Wa,--noexecstack
+         // See: https://github.com/aws/aws-lc/blob/main/crypto/CMakeLists.txt#L77
+-        if target_os() == "linux" || target_os().ends_with("bsd") {
++        if target_os() == "linux" || target_os() == "sylixos" || target_os().ends_with("bsd") {
+             cc_build.asm_flag("-Wa,--noexecstack");
+         }
+ 
+@@ -431,6 +434,10 @@ impl CcBuilder {
+             build_options.push(BuildOption::define("NOMINMAX", ""));
+         }
+ 
++        if target_os() == "sylixos" {
++            build_options.push(BuildOption::define("OPENSSL_SYLIXOS", "1"));
++        }
++
+         // Suppress MSVC CRT deprecation warnings (fopen, getenv, strerror, etc.).
+         // This applies to any compiler targeting the MSVC environment since the
+         // warnings originate from the Windows SDK/CRT headers, not the compiler,
+@@ -1038,7 +1045,7 @@ fn cflags_ignore_guards() -> Vec<EnvGuard> {
+ /// profile, independent of the compiler: only GNU `as` targets, only release-style
+ /// profiles, and `-Wa,...` must stay a single bare token (no spaces).
+ fn asm_debug_prefix_map_applies(target_os: &str, opt_level: &str, manifest_dir: &Path) -> bool {
+-    (target_os == "linux" || target_os.ends_with("bsd"))
++    (target_os == "linux" || target_os == "sylixos" || target_os.ends_with("bsd"))
+         && !matches!(opt_level, "0" | "1" | "2")
+         && !manifest_dir.to_string_lossy().contains(' ')
+ }
+diff --git a/builder/cmake_builder.rs b/builder/cmake_builder.rs
+index 9fa8e2a..fb8c038 100644
+--- a/builder/cmake_builder.rs
++++ b/builder/cmake_builder.rs
+@@ -398,6 +398,15 @@ impl CmakeBuilder {
+             self.configure_android(&mut cmake_cfg);
+         }
+ 
++        if target_os() == "sylixos" {
++            cmake_cfg.define("CMAKE_SYSTEM_NAME", "SylixOS");
++            cmake_cfg.define("CMAKE_SYSTEM_PROCESSOR", target_arch());
++            cmake_cfg.cflag("-DOPENSSL_SYLIXOS=1");
++            if target_arch() == "aarch64" {
++                cmake_cfg.cflag("-mno-outline-atomics");
++            }
++        }
++
+         cmake_cfg
+     }
+ 
+diff --git a/builder/main.rs b/builder/main.rs
+index 83b7b6a..eb2c326 100644
+--- a/builder/main.rs
++++ b/builder/main.rs
+@@ -1007,6 +1007,7 @@ fn initialize() {
+                     false,
+                     "aarch64-linux-android"
+                     | "aarch64-pc-windows-msvc"
++                    | "aarch64-unknown-sylixos"
+                     | "i686-pc-windows-msvc"
+                     | "i686-unknown-linux-gnu"
+                     | "riscv64gc-unknown-linux-gnu"
+@@ -1382,6 +1383,7 @@ fn prepare_cargo_cfg() {
+         println!("cargo:rustc-check-cfg=cfg(aarch64_pc_windows_msvc)");
+         println!("cargo:rustc-check-cfg=cfg(aarch64_unknown_linux_gnu)");
+         println!("cargo:rustc-check-cfg=cfg(aarch64_unknown_linux_musl)");
++        println!("cargo:rustc-check-cfg=cfg(aarch64_unknown_sylixos)");
+         println!("cargo:rustc-check-cfg=cfg(cpu_jitter_entropy)");
+         println!("cargo:rustc-check-cfg=cfg(i686_pc_windows_msvc)");
+         println!("cargo:rustc-check-cfg=cfg(i686_unknown_linux_gnu)");
+diff --git a/src/lib.rs b/src/lib.rs
+index 3e7f8ac..5d24114 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -29,6 +29,7 @@ platform_binding!(
+     aarch64_unknown_linux_musl,
+     aarch64_unknown_linux_musl_crypto
+ );
++platform_binding!(aarch64_unknown_sylixos, aarch64_unknown_sylixos_crypto);
+ platform_binding!(i686_pc_windows_msvc, i686_pc_windows_msvc_crypto);
+ platform_binding!(i686_unknown_linux_gnu, i686_unknown_linux_gnu_crypto);
+ platform_binding!(

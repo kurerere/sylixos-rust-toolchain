@@ -1,0 +1,53 @@
+diff --git a/build.rs b/build.rs
+index 0e2acfc..2daaaca 100644
+--- a/build.rs
++++ b/build.rs
+@@ -1,9 +1,12 @@
+ #[cfg(target_os = "dragonfly")]
+ fn main() {
++    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
+     cc::Build::new()
+         .file("src/os/unix/errno-dragonfly.c")
+         .compile("errno-dragonfly");
+ }
+ 
+ #[cfg(not(target_os = "dragonfly"))]
+-fn main() {}
++fn main() {
++    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
++}
+diff --git a/src/cursor/dir.rs b/src/cursor/dir.rs
+index ded8971..5fa882f 100644
+--- a/src/cursor/dir.rs
++++ b/src/cursor/dir.rs
+@@ -10,7 +10,7 @@ cfg_select! {
+     target_os = "linux" => {
+         pub(crate) use crate::os::linux as imp;
+     }
+-    any(unix, all(target_os = "wasi", target_env = "p1")) => {
++    any(all(unix, not(target_os = "sylixos")), all(target_os = "wasi", target_env = "p1")) => {
+         pub(crate) use crate::os::unix as imp;
+     }
+     windows => {
+diff --git a/src/os/mod.rs b/src/os/mod.rs
+index d65aa71..238de93 100644
+--- a/src/os/mod.rs
++++ b/src/os/mod.rs
+@@ -6,7 +6,7 @@ use std::{ffi::OsStr, path::Path};
+ pub(crate) mod linux;
+ 
+ cfg_select! {
+-    unix => {
++    all(unix, not(target_os = "sylixos")) => {
+         pub mod unix;
+     }
+     windows => {
+@@ -27,7 +27,7 @@ pub(crate) fn is_dotfile(name: &OsStr) -> bool {
+         && Path::new(name).file_name().is_some()
+ }
+ 
+-#[cfg(any(unix, windows, all(target_os = "wasi", target_env = "p1")))]
++#[cfg(any(all(unix, not(target_os = "sylixos")), windows, all(target_os = "wasi", target_env = "p1")))]
+ mod sealed {
+     pub trait Sealed {}
+ 

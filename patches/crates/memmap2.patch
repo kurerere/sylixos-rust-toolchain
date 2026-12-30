@@ -1,0 +1,115 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 7d41be5..3031947 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -57,3 +57,7 @@ version = "3"
+ 
+ [target."cfg(unix)".dependencies.libc]
+ version = "0.2.151"
++
++[lints.rust.unexpected_cfgs]
++level = "warn"
++check-cfg = ['cfg(target_os, values("sylixos"))']
+diff --git a/src/advice.rs b/src/advice.rs
+index 8b7e1e6..68da76f 100644
+--- a/src/advice.rs
++++ b/src/advice.rs
+@@ -7,26 +7,38 @@ pub enum Advice {
+     /// **MADV_NORMAL**
+     ///
+     /// No special treatment.  This is the default.
++    #[cfg(not(target_os = "sylixos"))]
+     Normal = libc::MADV_NORMAL,
++    #[cfg(target_os = "sylixos")]
++    Normal = libc::POSIX_MADV_NORMAL,
+ 
+     /// **MADV_RANDOM**
+     ///
+     /// Expect page references in random order.  (Hence, read
+     /// ahead may be less useful than normally.)
++    #[cfg(not(target_os = "sylixos"))]
+     Random = libc::MADV_RANDOM,
++    #[cfg(target_os = "sylixos")]
++    Random = libc::POSIX_MADV_RANDOM,
+ 
+     /// **MADV_SEQUENTIAL**
+     ///
+     /// Expect page references in sequential order.  (Hence, pages
+     /// in the given range can be aggressively read ahead, and may
+     /// be freed soon after they are accessed.)
++    #[cfg(not(target_os = "sylixos"))]
+     Sequential = libc::MADV_SEQUENTIAL,
++    #[cfg(target_os = "sylixos")]
++    Sequential = libc::POSIX_MADV_SEQUENTIAL,
+ 
+     /// **MADV_WILLNEED**
+     ///
+     /// Expect access in the near future.  (Hence, it might be a
+     /// good idea to read some pages ahead.)
++    #[cfg(not(target_os = "sylixos"))]
+     WillNeed = libc::MADV_WILLNEED,
++    #[cfg(target_os = "sylixos")]
++    WillNeed = libc::POSIX_MADV_WILLNEED,
+ 
+     /// **MADV_DONTFORK** - Linux only (since Linux 2.6.16)
+     ///
+@@ -285,7 +297,10 @@ pub enum UncheckedAdvice {
+     /// Using the returned value with conceptually write to the
+     /// mapped pages, i.e. borrowing the mapping when the pages
+     /// are freed results in undefined behaviour.
++    #[cfg(not(target_os = "sylixos"))]
+     DontNeed = libc::MADV_DONTNEED,
++    #[cfg(target_os = "sylixos")]
++    DontNeed = libc::POSIX_MADV_DONTNEED,
+ 
+     //
+     // The rest are Linux-specific
+diff --git a/src/unix.rs b/src/unix.rs
+index 01ac5e8..503804f 100644
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -49,6 +49,7 @@ const MAP_HUGE_SHIFT: libc::c_int = 0;
+     target_os = "netbsd",
+     target_os = "solaris",
+     target_os = "illumos",
++    target_os = "sylixos",
+ ))]
+ const MAP_NORESERVE: libc::c_int = libc::MAP_NORESERVE;
+ 
+@@ -59,6 +60,7 @@ const MAP_NORESERVE: libc::c_int = libc::MAP_NORESERVE;
+     target_os = "netbsd",
+     target_os = "solaris",
+     target_os = "illumos",
++    target_os = "sylixos",
+ )))]
+ const MAP_NORESERVE: libc::c_int = 0;
+ 
+@@ -472,11 +474,23 @@ impl MmapInner {
+         #[cfg(target_os = "aix")]
+         let ptr = self.ptr.offset(offset).cast();
+ 
+-        // SAFETY: ptr and len are valid. The burden of giving a safe `advice` value is on the caller.
+-        if unsafe { libc::madvise(ptr, len, advice) } != 0 {
+-            Err(io::Error::last_os_error())
+-        } else {
+-            Ok(())
++        #[cfg(target_os = "sylixos")]
++        {
++            let err = unsafe { libc::posix_madvise(ptr, len, advice) };
++            if err != 0 {
++                Err(io::Error::from_raw_os_error(err))
++            } else {
++                Ok(())
++            }
++        }
++        #[cfg(not(target_os = "sylixos"))]
++        {
++            // SAFETY: ptr and len are valid. The burden of giving a safe `advice` value is on the caller.
++            if unsafe { libc::madvise(ptr, len, advice) } != 0 {
++                Err(io::Error::last_os_error())
++            } else {
++                Ok(())
++            }
+         }
+     }
+ 

@@ -1,0 +1,303 @@
+schema_version = 1
+default_registry = "crates.io"
+
+[[crate]]
+dir = "argmax"
+name = "argmax"
+version = "0.4.0"
+patch_key = "argmax"
+sha256 = "0144c58b55af0133ec3963ce5e4d07aad866e3bbcfdcddbf4590dbd7ad6ff557"
+introduced_by = ["fd-find"]
+template_group = ""
+upstream_tier = "local-only"
+generated_files = []
+reason = "Bypass misleading sysconf(_SC_ARG_MAX)=64 and cap argv batch size to <=120 below SylixOS posix_spawn 128-arg truncation limit."
+
+[[crate]]
+dir = "aws-lc-sys"
+name = "aws-lc-sys"
+version = "0.48.0"
+patch_key = "aws-lc-sys"
+sha256 = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+introduced_by = ["aws-lc-rs", "rustls-0.23", "reqwest-0.13", "regression-suite"]
+template_group = ""
+upstream_tier = "local-only"
+generated_files = ["src/aarch64_unknown_sylixos_crypto.rs"]
+generated_sha256 = { "src/aarch64_unknown_sylixos_crypto.rs" = "4f40e345a6f1de365024bc9163a9484f20b8537f6e64045cb6ed0c0fd5abef3a" }
+reason = "Add OPENSSL_SYLIXOS build flags, -mno-outline-atomics, CMAKE_SYSTEM_PROCESSOR, pinned-x0 EL0 sysreg probe, getentropy/no-fork hooks, and pregenerated aarch64 bindings."
+
+[[crate]]
+dir = "cc"
+name = "cc"
+version = "1.16.0"
+patch_key = "cc"
+sha256 = "7739e4728d64ba8d226aaa7b43327ae0f9c96845bd55e846e2611132900b3be4"
+introduced_by = ["ring", "aws-lc-sys", "rusqlite", "regression-suite"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Resolve aarch64/x86_64 SylixOS cross-GCC and SYLIXOS_BASE headers via -isystem, enforce -mno-outline-atomics on aarch64, and support SYLIXOS_CC/SYLIXOS_X86_64_CC."
+
+[[crate]]
+dir = "errno"
+name = "errno"
+version = "0.3.15"
+patch_key = "errno"
+sha256 = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
+introduced_by = ["rustix", "terminal_size"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Map SylixOS errno location symbol to __errno."
+
+[[crate]]
+dir = "faccess"
+name = "faccess"
+version = "0.2.4"
+patch_key = "faccess"
+sha256 = "59ae66425802d6a903e268ae1a08b8c38ba143520f227a205edf4e9c7e3e26d5"
+introduced_by = ["fd-find"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Fall back from faccessat/AT_FDCWD to access() under the dual-baseline non-*at ABI contract."
+
+[[crate]]
+dir = "getrandom-0.2"
+name = "getrandom"
+version = "0.2.15"
+patch_key = "getrandom_02"
+sha256 = "c4567c8db10ae91089c99af84c68c38da3ec2f087c3f82960bcdbf3656b6f4d7"
+introduced_by = ["rand-0.8", "m3-demo"]
+template_group = "getrandom"
+upstream_tier = "local-only"
+generated_files = []
+reason = "Provide SylixOS getentropy/getrandom backend for crates locked to getrandom 0.2."
+
+[[crate]]
+dir = "getrandom-0.3"
+name = "getrandom"
+version = "0.3.3"
+patch_key = "getrandom_03"
+sha256 = "26145e563e54f2cadc477553f1ec5ee650b00862f0a58bcd12cbdc5f0ea2d2f4"
+introduced_by = ["rand-0.9", "realworld-app", "m3-demo"]
+template_group = "getrandom"
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Provide SylixOS getentropy/getrandom backend for crates locked to getrandom 0.3."
+
+[[crate]]
+dir = "getrandom-0.4"
+name = "getrandom"
+version = "0.4.4"
+patch_key = "getrandom_04"
+sha256 = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
+introduced_by = ["m3-demo", "modern-ecosystem"]
+template_group = "getrandom"
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Provide SylixOS getentropy/getrandom backend for crates on getrandom 0.4."
+
+[[crate]]
+dir = "if-addrs"
+name = "if-addrs"
+version = "0.16.0"
+patch_key = "if-addrs"
+sha256 = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+introduced_by = ["networking-ecosystem"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Enable SylixOS POSIX getifaddrs and BSD sockaddr sa_len handling."
+
+[[crate]]
+dir = "libc"
+name = "libc"
+version = "0.2.192"
+patch_key = "libc"
+sha256 = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+introduced_by = ["std", "all-unix-crates"]
+template_group = ""
+upstream_tier = "tier1-prerequisite"
+generated_files = []
+reason = "Core SylixOS aarch64/x86_64 FFI definitions, dual-baseline non-*at exports, and 64-bit ABI shims (kill, sigqueue, fgets, ttyname_r)."
+
+[[crate]]
+dir = "memmap2"
+name = "memmap2"
+version = "0.9.12"
+patch_key = "memmap2"
+sha256 = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+introduced_by = ["ripgrep", "redb"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Map MADV_* hints to POSIX_MADV_* and posix_madvise on SylixOS."
+
+[[crate]]
+dir = "mio"
+name = "mio"
+version = "1.2.6"
+patch_key = "mio"
+sha256 = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
+introduced_by = ["tokio", "m3-demo", "realworld-app", "regression-suite"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Enable poll selector with ring-buffer fairness and capacity bounds, eventfd waker, and SylixOS socket/pipe/UDS flag handling."
+
+[[crate]]
+dir = "network-interface"
+name = "network-interface"
+version = "1.1.4"
+patch_key = "network-interface"
+sha256 = "a4a43439bf756eed340bdf8feba761e2d50c7d47175d87545cd5cbe4a137c4d1"
+introduced_by = ["xh"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Add SylixOS getifaddrs/AF_LINK target implementation for interface binding."
+
+[[crate]]
+dir = "nix-0.30"
+name = "nix"
+version = "0.30.1"
+patch_key = "nix_030"
+sha256 = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
+introduced_by = ["fd-find", "ctrlc"]
+template_group = "nix"
+upstream_tier = "local-only"
+generated_files = []
+reason = "SylixOS errno, termios, BSD sockaddr length, WaitStatus, and dual-baseline non-*at gating for nix 0.30 consumers."
+
+[[crate]]
+dir = "nix-0.31"
+name = "nix"
+version = "0.31.4"
+patch_key = "nix_031"
+sha256 = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
+introduced_by = ["tokio-dev-tests"]
+template_group = "nix"
+upstream_tier = "local-only"
+generated_files = []
+reason = "SylixOS errno, termios, BSD sockaddr length, WaitStatus, and dual-baseline non-*at gating for nix 0.31 consumers."
+
+[[crate]]
+dir = "nix-0.32"
+name = "nix"
+version = "0.32.0"
+patch_key = "nix_032"
+sha256 = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+introduced_by = ["regression-suite", "modern-ecosystem"]
+template_group = "nix"
+upstream_tier = "tier3-posix-heavy"
+generated_files = []
+reason = "SylixOS errno, termios, BSD sockaddr length, WaitStatus, and dual-baseline non-*at gating for nix 0.32 consumers."
+
+[[crate]]
+dir = "num_cpus"
+name = "num_cpus"
+version = "1.17.0"
+patch_key = "num_cpus"
+sha256 = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
+introduced_by = ["realworld-app", "rayon-ecosystem"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Query online CPU count via sysconf(_SC_NPROCESSORS_ONLN) on SylixOS."
+
+[[crate]]
+dir = "openssl-probe"
+name = "openssl-probe"
+version = "0.2.2"
+patch_key = "openssl-probe"
+sha256 = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
+introduced_by = ["rustls-native-certs", "xh", "reqwest"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Add SylixOS default CA paths (/lib/jsre/certs/ca-certificates.crt and /lib/jsre/certs)."
+
+[[crate]]
+dir = "parking_lot_core"
+name = "parking_lot_core"
+version = "0.9.12"
+patch_key = "parking_lot_core"
+sha256 = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+introduced_by = ["parking_lot", "tokio", "realworld-app"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Implement SylixOS thread parker backed by API_VutexPendEx/API_VutexPostEx."
+
+[[crate]]
+dir = "rand-0.8"
+name = "rand"
+version = "0.8.8"
+patch_key = "rand_08"
+sha256 = "e058c7de0b26af77780c769414d6257830bb240f3c38477dbc2c16e5f54d6d4c"
+introduced_by = ["digest_auth", "xh"]
+template_group = ""
+upstream_tier = "local-only"
+generated_files = []
+reason = "Skip pthread_atfork in ReseedingRng on SylixOS to avoid ENOSYS panic."
+
+[[crate]]
+dir = "ring"
+name = "ring"
+version = "0.17.14"
+patch_key = "ring"
+sha256 = "a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7"
+introduced_by = ["rustls-0.23", "xh", "reqwest-0.12"]
+template_group = ""
+upstream_tier = "local-only"
+generated_files = []
+reason = "Add SylixOS getentropy source, pinned-x0 ARM64 id_aa64isar0_el1 hardware crypto probe, and assembly guards."
+
+[[crate]]
+dir = "rustix"
+name = "rustix"
+version = "1.1.7"
+patch_key = "rustix"
+sha256 = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
+introduced_by = ["tempfile", "terminal_size", "regression-suite"]
+template_group = ""
+upstream_tier = "tier3-posix-heavy"
+generated_files = []
+reason = "Enable use-libc backend on SylixOS with BSD sockaddr length, non-*at dual-baseline gating, WaitStatus, and fd flag guards."
+
+[[crate]]
+dir = "socket2"
+name = "socket2"
+version = "0.6.7"
+patch_key = "socket2"
+sha256 = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
+introduced_by = ["tokio", "hyper", "reqwest", "regression-suite"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Handle BSD sa_len, missing lwIP options, fcntl nonblocking, and inherited O_NONBLOCK cleanup on accept/accept4."
+
+[[crate]]
+dir = "tokio"
+name = "tokio"
+version = "1.55.1"
+patch_key = "tokio"
+sha256 = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
+introduced_by = ["m3-demo", "realworld-app", "xh", "axum"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Route UnixStream peer_cred to impl_noproc on SylixOS where SO_PEERCRED is unavailable."
+
+[[crate]]
+dir = "walkdir"
+name = "walkdir"
+version = "3.1.1"
+patch_key = "walkdir"
+sha256 = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
+introduced_by = ["fd-find", "ripgrep"]
+template_group = ""
+upstream_tier = "tier2-core"
+generated_files = []
+reason = "Enable SylixOS unix directory cursor path and rustc-check-cfg declaration."

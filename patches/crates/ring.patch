@@ -1,0 +1,121 @@
+diff --git a/build.rs b/build.rs
+index 9843ad8..fcc9475 100644
+--- a/build.rs
++++ b/build.rs
+@@ -254,6 +254,7 @@ const LINUX_ABI: &[&str] = &[
+     "linux",
+     "redox",
+     "solaris",
++    "sylixos",
+ ];
+ 
+ const WIN32N: &str = "win32n";
+@@ -266,6 +267,7 @@ const APPLE_ABI: &[&str] = &["ios", "macos", "tvos", "visionos", "watchos"];
+ const WINDOWS: &str = "windows";
+ 
+ fn main() {
++    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
+     // Avoid assuming the working directory is the same is the $CARGO_MANIFEST_DIR so that toolchains
+     // which may assume other working directories can still build this code.
+     let c_root_dir = PathBuf::from(
+diff --git a/pregenerated/armv8-mont-linux64.S b/pregenerated/armv8-mont-linux64.S
+index 4e8a5c2..238ee99 100644
+--- a/pregenerated/armv8-mont-linux64.S
++++ b/pregenerated/armv8-mont-linux64.S
+@@ -1410,7 +1410,9 @@ bn_mul4x_mont:
+ 	AARCH64_VALIDATE_LINK_REGISTER
+ 	ret
+ .size	bn_mul4x_mont,.-bn_mul4x_mont
++.pushsection .rodata
+ .byte	77,111,110,116,103,111,109,101,114,121,32,77,117,108,116,105,112,108,105,99,97,116,105,111,110,32,102,111,114,32,65,82,77,118,56,44,32,67,82,89,80,84,79,71,65,77,83,32,98,121,32,60,97,112,112,114,111,64,111,112,101,110,115,115,108,46,111,114,103,62,0
++.popsection
+ .align	2
+ .align	4
+ #endif  // !OPENSSL_NO_ASM && defined(OPENSSL_AARCH64) && defined(__ELF__)
+diff --git a/pregenerated/ghashv8-armx-linux64.S b/pregenerated/ghashv8-armx-linux64.S
+index 4e811b7..9777759 100644
+--- a/pregenerated/ghashv8-armx-linux64.S
++++ b/pregenerated/ghashv8-armx-linux64.S
+@@ -142,7 +142,9 @@ gcm_gmult_clmul:
+ 
+ 	ret
+ .size	gcm_gmult_clmul,.-gcm_gmult_clmul
++.pushsection .rodata
+ .byte	71,72,65,83,72,32,102,111,114,32,65,82,77,118,56,44,32,67,82,89,80,84,79,71,65,77,83,32,98,121,32,60,97,112,112,114,111,64,111,112,101,110,115,115,108,46,111,114,103,62,0
++.popsection
+ .align	2
+ .align	2
+ #endif
+diff --git b/src/cpu/arm/sylixos.rs b/src/cpu/arm/sylixos.rs
+new file mode 100644
+index 0000000..572adf0
+--- /dev/null
++++ b/src/cpu/arm/sylixos.rs
+@@ -0,0 +1,41 @@
++use super::{Aes, Neon, PMull, Sha256, Sha512, CAPS_STATIC};
++
++pub const FORCE_DYNAMIC_DETECTION: u32 = !Neon::mask();
++
++#[inline(never)]
++fn read_id_aa64isar0_el1() -> u64 {
++    let isar0: u64;
++    unsafe {
++        core::arch::asm!(
++            "mrs x0, id_aa64isar0_el1",
++            out("x0") isar0,
++            options(nomem, nostack, preserves_flags),
++        );
++    }
++    isar0
++}
++
++pub fn detect_features() -> u32 {
++    const _ASSERT_NEON_DETECTED: () = assert!((CAPS_STATIC & Neon::mask()) == Neon::mask());
++
++    let isar0 = read_id_aa64isar0_el1();
++    let mut features = 0;
++
++    let aes = (isar0 >> 4) & 0xf;
++    if aes >= 1 {
++        features |= Aes::mask();
++    }
++    if aes >= 2 {
++        features |= PMull::mask();
++    }
++
++    let sha2 = (isar0 >> 12) & 0xf;
++    if sha2 >= 1 {
++        features |= Sha256::mask();
++    }
++    if sha2 >= 2 {
++        features |= Sha512::mask();
++    }
++
++    features
++}
+diff --git a/src/cpu/arm.rs b/src/cpu/arm.rs
+index 8da973a..4b2527a 100644
+--- a/src/cpu/arm.rs
++++ b/src/cpu/arm.rs
+@@ -55,6 +55,9 @@ cfg_if::cfg_if! {
+     } else if #[cfg(all(all(target_arch = "aarch64", target_endian = "little"), target_os = "windows"))] {
+         mod windows;
+         use windows as detect;
++    } else if #[cfg(all(all(target_arch = "aarch64", target_endian = "little"), target_os = "sylixos"))] {
++        mod sylixos;
++        use sylixos as detect;
+     } else {
+         mod detect {
+             pub const FORCE_DYNAMIC_DETECTION: u32 = 0;
+diff --git a/src/rand.rs b/src/rand.rs
+index a451c8f..44a367d 100644
+--- a/src/rand.rs
++++ b/src/rand.rs
+@@ -139,6 +139,7 @@ impl crate::sealed::Sealed for SystemRandom {}
+     target_os = "openbsd",
+     target_os = "redox",
+     target_os = "solaris",
++    target_os = "sylixos",
+     target_os = "vita",
+     target_os = "windows",
+     all(

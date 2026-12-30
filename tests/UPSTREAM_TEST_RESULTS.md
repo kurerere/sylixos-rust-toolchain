@@ -8,8 +8,8 @@
   - **RK3568J（SylixOS 3.9.1 LTS）**：4 核 ARM64，对应 `ecs365` 符号基线。
   - **RK3588（SylixOS 3.9.0 ECS）**：8 核 ARM64，对应 `ecs390` 符号基线。
 - 静态与离线校验：
-  - 全部 200 个第 1~2 阶段测试 ELF（启用 `-Zpanic_abort_tests`）及第 3 阶段生态测试与应用 ELF 均通过 `tools/check-elf.py` 双基线交集符号检查（`libvpmpdm.so` + `libcextern.so`，8,647 符号）。
-  - `crates/libc` 通过 `tools/abi-probe/run.py` 四维全量离线校验：第 1~2 阶段覆盖 1,349/1,349 公开 API，第 3 阶段双基线增补后升级至 **1,539/1,539（100.0%）**，双基线布局、签名、动态符号错误均为 0，零新增豁免。
+  - 全部 200 个第 1~2 阶段测试 ELF（启用 `-Zpanic_abort_tests`）及第 3 阶段生态测试与应用 ELF 均通过 `tools/check-elf.py` 双基线交集符号检查（`libvpmpdm.so` + `libcextern.so`，8,647 符号）；升级后的 `tools/check-elf.py` 进一步启用 `readelf -W --dyn-syms`（过滤 `HIDDEN`/`INTERNAL`）、`cdylib` 与 `libvpmpdm.so` 提供方隔离、`DT_NEEDED` 白名单、`--sysroot`/`--extra-lib`（支持 `-C prefer-dynamic`）、`DT_RPATH`/`RUNPATH`、`PT_INTERP`、可执行 `PT_GNU_STACK`、ARM64 内联 LSE 指令拦截与 `--strict-release` 宿主路径检查。
+  - `crates/libc` 通过 `tools/abi-probe/run.py` 四维全量离线校验：第 1~2 阶段覆盖 1,349/1,349 公开 API，第 3 阶段增补后升级至 1,539/1,539，补齐 `WIFCONTINUED` 并收敛 wait 宏后升级至 **1,540/1,540（100.0%）**；全部豁免均显式限定基线作用域，`SA_ONESHOT`/`SA_RESETHAND` 纳入低 32 位 rodata 数值校验，启用 `FUNC`/`OBJECT` 类型与提供方校验，双基线布局、签名、动态符号错误均为 0。
 - 板端执行约定：使用 `tools/sylixos-test-runner.py` 配合 `--test-threads=1` 在目标默认 `VPROC_EXIT_FORCE=0` 下串行运行；`ring` 缺失的 58 份上游 0.17.14 `.txt` 测试向量与 `parking_lot 0.12.5` 测试源码通过外部缓存叠加构建，不污染仓库。
 - `ring` ARM64 硬件密码特征实测：双板执行 `mrs id_aa64isar0_el1` 均返回 `0x0000100010211120`、零 `SIGILL`，硬件 AES/PMULL/SHA2 指令启用（AES-128-GCM 925 / 941 MiB/s，SHA-256 761 / 780 MiB/s）。
 
@@ -19,7 +19,7 @@
 
 | 测试套 | ELF 数 | RK3568J (3.9.1 LTS) 基线 | RK3588 (3.9.0 ECS) 基线 | 说明 |
 |---|---:|---|---|---|
-| `coretests` + `alloctests` | 5 | 回归验证（见下节） | 2/5 PASS，4,412P / 138F / 55I | `coretests` 2,766P/24F/5I；`alloctests` 1,646P/114F/48I；2 个 `*_alloc_error` 全 PASS |
+| `coretests` + `alloctests` | 5 | 回归验证（见下节） | 2/5 PASS，4,412P / 138F / 55I | `coretests` 2,766P/24F/5I；`alloctests` 1,646P/114F/48I；其余 3 个二进制含 2 个 `*_alloc_error`（全 PASS）及 2 项 ignored（共 55I） |
 | `rust/library/std`（集成 24） | 24 | 22/24 PASS，422P / 15F / 34I | 22/24 PASS，417P / 20F / 34I | 3.9.0 多出 5 项 `sync::oneshot` `MIN_ALIGN=16` 失败（已修） |
 | `rust/library/std`（单元 `dylib:std`） | 1 | 374P / 35F / 16I | 377P / 32F / 16I | 425 用例全覆；3.9.0 8 核额外通过 2 项大目录/并发 mkdir 与 `clone_accept_concurrent` |
 | `crates/ring`（含 58 `.txt` 向量） | 15 | 15/15 PASS，174P / 0F / 0I | 15/15 PASS，174P / 0F / 0I | 双板全绿，零失败 |
@@ -28,13 +28,13 @@
 | `crates/tokio` Tier-2 | 39 | 34/39 PASS，138P / 7F / 0I | 27/39 PASS，131P / 14F / 0I | 3.9.0 7 个 `signal_*` 命中 `MIN_ALIGN=16`（已修）；其余 7F 双板一致 |
 | `crates/tokio` Tier-3 | 20 | 6/20 PASS，266P / 30F / 1I | 7/20 PASS，266P / 30F / 1I | 含 UDS 6、process 10、`rt_common` 139 用例（双板均 133P/6F） |
 | **修前基线合计** | **195 / 200** | **168/195 PASS，2,525P / 101F / 58I** | **165/200 PASS，6,928P / 248F / 113I** | `tokio` 150 ELF 共 1,505 用例：3.9.1 基线 127/150 (1,455P/42F/8I)，3.9.0 基线 122/150 (1,448P/49F/8I) |
-| **修后回归合计** | **195 / 200** | **170/195 PASS，2,529P / 97F / 58I** | **175/200 PASS，6,980P / 196F / 113I** | 3.9.0 累计转绿 52 项（10 ELF 转 PASS），3.9.1 对应全部 4 项及 167 项 `corealloc` 回归全绿；`tokio` 修后 3.9.1 达 129/150 (1,459P/38F/8I)、3.9.0 达 131/150 (1,461P/36F/8I) |
+| **修后回归合计** | **195 / 200** | **170/195 PASS，2,529P / 97F / 58I** | **175/200 PASS，6,980P / 196F / 113I** | 3.9.0 净转绿 52 项（10 ELF 转 PASS：46 项 `MIN_ALIGN=16` + 3 项 `gamma` + 1 项 `mio` + 2 项退出状态字）；3.9.1 净转绿 4 项（全部在 `tokio`，对应 `tokio` 127/150→129/150、1,455P/42F→1,459P/38F）；3.9.0 `tokio` 122/150→131/150（1,448P/49F→1,461P/36F，净转绿 13 项） |
 
 ## 本轮根因修复与 FAIL -> PASS 回归验证
 
 ### 6 项根因修复
 
-1. **`crates/libc` ABI 与符号补齐**：修正 `nl_item` 为 `c_long`；为 `kill`/`sigqueue`/`fgets` 补齐 64 位 ABI 内部包装；补充 `pthread_atfork` 声明；为 `ecs365` 缺失的 `ttyname_r` 建立基线豁免。
+1. **`crates/libc` ABI 与符号补齐**：修正 `nl_item` 为 `c_long`；为 `kill`/`sigqueue`/`fgets` 补齐 64 位 ABI 内部包装；补充 `pthread_atfork` 声明；`ttyname_r` 首轮曾对 `ecs365` 暂设签名豁免，随后已改为 64 位私有 `#[link_name = "ttyname_r"]` 包装函数统一桥接 `ecs365`（返回 `PCHAR`）与 `ecs390`（返回 `INT`）。
 2. **内存最小对齐（`rust/library/std/src/sys/alloc/mod.rs`）**：SylixOS 应用堆 `ptmalloc3` 硬编码 `MALLOC_ALIGNMENT = 8`，原 `aarch64` 分支 `MIN_ALIGN = 16` 导致 16B 对齐请求（`u128`、`BTreeMap` 节点、`signal-hook-registry` 等）走 `malloc` 触发未对齐 UB（3.9.0 基线累计命中 46 例失败）。将 `target_os = "sylixos"` 归入 `MIN_ALIGN = 8` 后，所有 `align >= 16` 请求统一走 `posix_memalign` 与 `realloc_fallback`。
 3. **伽马函数域错误与 `errno` 保护（`rust/library/std/src/sys/cmath.rs`）**：SylixOS GCC 静态 Newlib `libm.a` 的 `e_tgamma.o`/`ef_tgamma.o` 未对负整数与 `-inf` 返 `NaN`，且 `wf_tgamma.o` 对有限输入误写 `errno = ERANGE`。在 `std/src/sys/cmath.rs` 为 `sylixos` 包装 `tgamma`/`tgammaf`（拦截 `-inf` 与负整数返 `NaN`，保留 `±0.0 -> ±inf`，`tgammaf` 经 `tgamma(n as f64) as f32` 计算）。
 4. **退出状态字信号污染还原（`rust/library/std/src/sys/process/unix/sylixos.rs`）**：SylixOS `LW_VPROC_EXIT_FORCE` 清理子线程产生 `0x09XX`，非主线程调 `exit(code)` 经 `sigqueue(..., SIGTERM, code)` 产生 `0x0fXX`，而真实外部 `kill -KILL`/`kill -TERM` 低字节恒为 `0x01`（`0x0901`/`0x0f01`）。扩展 `ExitStatus` 还原 `0x0900`/`0x0902..=0x09ff` 与 `0x0f00`/`0x0f02..=0x0fff`，保留 `0x0901`/`0x0f01` 真实信号语义；板端 `0x0fXX` 状态字还原原由 `tools/sylixos-test-runner.py` 兜底，commit `100fd39` 后已迁由 `sydb` 原生接管。
@@ -43,7 +43,7 @@
 
 ### 双板 FAIL -> PASS 回归与边界探针结果
 
-以下 16 个修复后独立编译的 ELF 均通过双基线 `tools/check-elf.py` 并在双板全部转绿（双板测后 `tmp ls == []`、`VPROC_EXIT_FORCE=0`、零孤儿进程）：
+以下 16 个修复后独立编译的 ELF 均通过双基线 `tools/check-elf.py` 并在双板全部通过（下表记录各回归二进制/子集复测通过的全量用例数，包含原基线在单板已通过的对照用例；两板相对首轮基线的净转绿增量为 3.9.0 52 项、3.9.1 4 项）：
 
 | 回归项 | 对应修复 | RK3568J (3.9.1 LTS) | RK3588 (3.9.0 ECS) |
 |---|---|---|---|
@@ -92,14 +92,14 @@
 | `tokio::fs_try_exists::try_exists` | 目录 `0o244` 下仍可 `stat` | 板端以 UID 0 运行，root 权限模型同 FreeBSD root |
 | `std::test:thread::sleep_very_long`、`tokio::rt_unstable_eager_driver_handoff::deadlocks_consistently`、`tokio::rt_common::*::shutdown_timeout{,_0}`（6 项） | 单测已输出 `ok`，进程退出时阻塞超时 | `VPROC_EXIT_FORCE=0` 下主线程等待遗留阻塞后台线程不强杀 |
 
-### 二、`panic=abort` 目标测试假设
+### 二、历史 `panic=abort` 目标测试假设（已于 Wave 2A 切换默认 `panic=unwind` 后解除）
 
-目标采用 `panic=abort`，以下依赖 `catch_unwind` 或子线程 `panic!().join().is_err()` 不终止进程的用例必然触发 `SIGABRT`：
+首轮基线测试阶段目标采用 `panic=abort`，依赖 `catch_unwind` 或子线程 `panic!().join().is_err()` 不终止进程的用例触发 `SIGABRT`。Wave 2A 切换默认 `panic=unwind` 后，下述类别已通过双板实测转绿（明细见文末 Wave 2A 表格，首轮 200 ELF 总表未整体重跑）：
 
-- `alloctests`（96 项）：`sort::tests::*` 中 64 项 `panic_observable_is_less_*` 与 32 项 `violate_ord_retain_orig_set_*`。
-- `std` `test:sync`（14 项）：`lazy_lock_deref_mut_panic`、12 项 `mpmc`/`mpsc`/`mpsc_sync` `oneshot_*` 与 `rwlock::test_rwlock_max_readers`。
-- `std` `dylib:std`（1 项）：`io::stdio::tests::panic_doesnt_poison`。
-- `parking_lot`（9 项）：`{fair_mutex,mutex,rwlock}::tests::test_*_arc_access_in_unwind`、`once::tests::{poison_bad,wait_for_force_to_finish}`、`rwlock::tests::test_rw_arc_no_poison_{rr,rw,wr,ww}`。
+- `alloctests`（`sort::tests::*`）：首轮归因粗计为 96 项（64 + 32），Wave 2A `panic=unwind` 精准筛选复测共 **112 项**（`panic_observable_is_less` 16 + `violate_ord_retain_orig_set` 48 + `panic_retain_orig_set` 48）全部转绿。
+- `std` `test:sync`（14 项）：`lazy_lock_deref_mut_panic`、12 项 `mpmc`/`mpsc`/`mpsc_sync` `oneshot_*`（Wave 2A 均已转绿）与 `rwlock::test_rwlock_max_readers`（因上游测试未将 `sylixos` 列入 `(1<<30)-2` 上限而超时）。
+- `std` `dylib:std`（1 项）：`io::stdio::tests::panic_doesnt_poison`（Wave 2A 已转绿）。
+- `parking_lot`（9 项）：`{fair_mutex,mutex,rwlock}::tests::test_*_arc_access_in_unwind`、`once::tests::{poison_bad,wait_for_force_to_finish}`、`rwlock::tests::test_rw_arc_no_poison_{rr,rw,wr,ww}`（Wave 2A 全量 89 项已转绿）。
 
 ### 三、Linux 宿主机环境、上游测试白名单与高负载超时假设
 
@@ -133,7 +133,7 @@
 | `nix 0.32.0` `--lib --all-features` | 1 | **14/14 PASS** | **14/14 PASS** | 首轮捕获 `SockaddrLike::len()` 未读 `sa_len`（`from_sockaddr_un_named` 报 `128 vs 106`，13P/1F），三版本同步修复后全绿 |
 | `tokio` `io_async_fd`（此前因缺 `nix` 阻塞） | 1 | 14P / 10F / 0I | 14P / 10F / 0I | 4 项 `register_error`/`try_new` 因 `mio` `poll` 延迟校验 fd，6 项因 `poll` 水平触发模拟与无 `POLLRDHUP` 差异（第 1 类） |
 | `tokio` `net_unix_pipe`（此前因缺 `nix` 阻塞） | 1 | 8P / 9F / 0I | 8P / 9F / 0I | 另 2 项 `#[should_panic]` 未开 `-Zpanic_abort_tests` 跳过；8 项匿名管道核心用例全绿；8F 因内核 `mkfifo` 返 `ENOSYS (71)`（第 1 类），1F `anon_pipe_spawn_echo` 因板端无独立 `echo` ELF（第 3 类） |
-| `argmax 0.4.0` `--lib` 单元测试 | 1 | **3/3 PASS** | **3/3 PASS** | 首轮捕获 ARM64 64 KiB 页减零 bug（1P/3F），改为 64 KiB 净字节预算并限制单批 `<= 120` 参数后双板全绿 |
+| `argmax 0.4.0` `--lib` 单元测试 | 1 | **3/3 PASS** | **3/3 PASS** | 首轮捕获 ARM64 64 KiB 页减零 bug（原 4 项单测 1P/3F），改为 64 KiB 净字节预算并限制单批 `<= 120` 参数、精简合并单测为 3 项后双板 3/3 全绿 |
 | `small-crates-probe`（4 个小补丁综合探针） | 1 | PASS (`rc=0`) | PASS (`rc=0`) | `faccess` 权限准确；`network-interface` 枚举 `lo0`/`en*`/`vn*` 与 MAC/IPv4/IPv6；`openssl-probe`+`rustls-native-certs` 零环境变量加载 138 / 137 张系统 CA；`rand-0.8`+`digest_auth` 零 panic 生成 291B 摘要头 |
 
 `tempfile 3.27.0` 失败项归因（零工具链/补丁缺陷）：
@@ -250,4 +250,26 @@
   - `aarch64` `ecs365`：`rodata=3923 layout_err=0 sig_err=0 dyn_err=0 (syms=8669) audited=1539/1539 (100.0%, auto=97.4%)`
   - `aarch64` `ecs390`：`rodata=3952 layout_err=0 sig_err=0 dyn_err=0 (syms=9215) audited=1539/1539 (100.0%, auto=97.79%)`
 - `tools/check-elf.py --arch x86_64`（6/6 PASS，均 `ELF64 / X86-64`、`PT_TLS: NONE`、含 `DT_INIT`/`DT_FINI`）：`m0-smoke`、`std-suite`、`m3-demo`、`realworld-app`、`x86-ring-bin`（`needed=['libvpmpdm.so', 'libcextern.so']`）与 `libcdylib_plugin.so`（`needed=['libcextern.so']`）。
-- 生态与边界：22 个核心补丁 crate 与 `ring 0.17.14` 离线编译通过；`aws-lc-sys 0.48.0` 暂缺 `x86_64_unknown_sylixos` 预生成绑定（`tests/regression-suite` 在 `x86_64` 止步于 `aws-lc-sys` bindgen）；无 x86_64 真机板卡，未做板端实测。
+- 生态与边界：其余核心补丁 crate 与 `ring 0.17.14` 离线编译通过（补丁 crate 清单已于 Wave 1 淘汰冗余的 `crates/terminal_size` 收敛为 25 个：上游未修改 `terminal_size 0.4.4` 经 `crates/rustix` 在 `aarch64` 与 `x86_64` 双架构零错编译通过）；`aws-lc-sys 0.48.0` 暂缺 `x86_64_unknown_sylixos` 预生成绑定（`tests/regression-suite` 在 `x86_64` 止步于 `aws-lc-sys` bindgen）；无 x86_64 真机板卡，未做板端实测。
+
+## 架构收敛、证据链升级与原语级微基准（`tests/microbench`）
+
+### 1. 证据链与离线验证升级
+
+- **可复现构建与分发清单**：工具链输出路径统一收敛至 `dist/sylixos-rust-toolchain`（原生 Rust `sylixos-rust-ld` 取代 Python 包装脚本，消除目标 `libstd-*.so` 的 `DT_RPATH` 与宿主路径泄漏，tarball 由 `300.0 MiB` 压缩至 `222.27 MiB`），随包生成 `dist/sylixos-rust-toolchain/MANIFEST.json` 记录提交 SHA、上游 `BASE_REVS`、宿主 ELF `GLIBC` 硬门槛、工具版本与核心产物 SHA-256。
+- **仓内生态同步与无板 CI**：新增 `crates/UPSTREAM.toml`、`patches/crates/` 与 `tools/crates-sync.py` 管理 25 个补丁 crate（已验证淘汰 `crates/terminal_size`）；新增 `.github/workflows/ci.yml` 与离线负向夹具 `tools/self-test.py`（覆盖 `check-repo.py`、`check-elf.py`、`abi-probe/run.py` 的正/负向用例，零外部依赖即可运行）。
+- **板端回归原始日志与状态快照 diff**：`tools/run-regression.py` 新增 `--log-dir <dir>` 为每个套件自动落盘构建/校验/运行原始 stdout 与 stderr 日志及总览 `manifest.json`；测后残留判据由原先仅检查 `reg_` 前缀升级为运行前后 `/tmp` 全量目录项、`sydb` workspace 与 `ps`/`proc_status` 进程表快照差集，`truncated=True` 或 `sydb` 不可用一律 fail-closed。
+- **静态校验加固**：`tools/abi-probe/run.py` 与 `tools/check-elf.py` 改用 `readelf -W --dyn-syms` 并过滤 `HIDDEN`/`INTERNAL` 符号，补齐 `FUNC`/`OBJECT` 类型校验、`cdylib` 对 `libvpmpdm.so` 提供方隔离、`DT_NEEDED` 白名单、`--sysroot`/`--extra-lib`（放行 `-C prefer-dynamic`）、`DT_RPATH`/`RUNPATH`、`PT_INTERP`、可执行 `PT_GNU_STACK`、ARM64 内联 LSE 拦截与 `--strict-release` 宿主路径检测。
+
+### 2. 双板原语级微基准基线（`tests/microbench --quick --json`）
+
+以下为 Wave 1 期间双板与 Linux x86_64 宿主对照实测基线（工具链重建前的瘦身验证基线；所有测试在 `VPROC_EXIT_FORCE=0` 下完成且测后零残留）：
+
+| 原语维度 | 指标 | RK3568J (3.9.1 LTS, 4C) | RK3588 (3.9.0 ECS, 8C) | Linux Host (x86_64) | 关键结论 |
+|---|---|---|---|---|---|
+| **`poll` O(n) 空轮询** | 16 / 128 / 512 / 1024 fds mean | `142.9 / 1167.0 / 4693.4 / 10062.7 µs`（`8.93–9.83 µs/fd`） | `74.3 / 847.1 / 4868.6 / 10087.9 µs`（512–1024 fds `9.51–9.85 µs/fd`） | `0.26 / 2.35 / 8.86 µs`（16/128/512 fds，`0.016–0.018 µs/fd`） | SylixOS 基于 `pselect` 扫描，慢约 500x，1024 fds 单次破 `10 ms` |
+| **`emutls` 读写** | `tls_read` / `tls_rw` vs `stack_cell` | `57.32 / 59.06 ns` vs `4.27 ns`（`13.41x`） | `48.07 / 28.90 ns` vs `1.84 ns`（`15.7–26.2x`） | `0.392 ns` vs `0.392 ns`（`1.00x`） | 模拟 TLS 受 `pthread_getspecific` 路径开销主导 |
+| **`emutls` 线程析构** | 24 线程 bare vs `+8 Drop TLS` | `3788.8 µs` vs `3823.1 µs`（`+34.3 µs`，`192/192` 析构） | `2351.0 µs` vs `2466.0 µs`（`+115.0 µs`，`192/192` 析构） | — | TLS 析构顺序与释放完整，增量开销可控 |
+| **`vutex` 锁竞争** | 无竞争 `Mutex` / `Condvar` 半往返 / 2-4-8T 竞争 | `22.5 ns` / `2.57 µs` / `144.9, 157.7, 134.6 ns/op` | `21.8 ns` / `2.43 µs` / `90.0, 116.2, 101.7 ns/op` | — | 基础无竞争快速路径开销接近原生原子 CAS |
+| **`vutex` 惊群放大** | waiters = 2 / 4 / 8 放大系数与唤醒延迟 | `2.00x / 4.00x / 8.00x`（`post 1.98/2.70/4.10 µs`, `wake 5.83/8.83/10.36 µs`） | `2.00x / 4.00x / 8.00x`（`post 1.59/2.16/3.76 µs`, `wake 5.13/7.29/13.96 µs`） | — | 受内核 `_VutexWakeQueue` 无单唤醒参数制约，实证全量惊群 |
+| **`MIN_ALIGN=8` 对齐开销** | `align(8)` vs `align(16)`（16B–4KiB + `Box(32B)`） | `1522–1526 ns` vs `1565–1571 ns`（`1.027–1.031x`，+3%） | `1840–1891 ns` vs `1982–2033 ns`（`1.057–1.082x`，+6–8%） | ~`6 ns` | 瓶颈为 `ptmalloc3` 单次分配/释放本体（慢 250–300x），`MIN_ALIGN=8` 额外惩罚仅 3%–8% |

@@ -1,0 +1,118 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index f4f2f6c..75ac50d 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -133,6 +133,10 @@ default-features = false
+ version = "0.2.154"
+ default-features = false
+ 
++[target.'cfg(target_os = "sylixos")'.dependencies.libc]
++version = "0.2.154"
++default-features = false
++
+ [lints.rust.unexpected_cfgs]
+ level = "warn"
+ priority = 0
+@@ -144,4 +148,5 @@ check-cfg = [
+     "cfg(getrandom_test_linux_without_fallback)",
+     "cfg(getrandom_test_netbsd_fallback)",
+     'cfg(target_os, values("cygwin"))',
++    'cfg(target_os, values("sylixos"))',
+ ]
+diff --git b/src/backends/sylixos.rs b/src/backends/sylixos.rs
+new file mode 100644
+index 0000000..93eb564
+--- /dev/null
++++ b/src/backends/sylixos.rs
+@@ -0,0 +1,50 @@
++use super::use_file;
++use crate::Error;
++use core::mem::MaybeUninit;
++
++pub use crate::util::{inner_u32, inner_u64};
++
++#[inline]
++pub fn fill_inner(mut dest: &mut [MaybeUninit<u8>]) -> Result<(), Error> {
++    while !dest.is_empty() {
++        let res = unsafe {
++            libc::getrandom(dest.as_mut_ptr().cast(), dest.len(), 0)
++        };
++        if res > 0 {
++            let len = usize::try_from(res).map_err(|_| Error::UNEXPECTED)?;
++            dest = dest.get_mut(len..).ok_or(Error::UNEXPECTED)?;
++        } else if res == -1 {
++            let err = use_file::util_libc::last_os_error();
++            match err.raw_os_error() {
++                Some(libc::EINTR) => continue,
++                Some(libc::ENOSYS) | Some(libc::ENOTSUP) => {
++                    return fill_getentropy_or_file(dest);
++                }
++                _ => return Err(err),
++            }
++        } else {
++            return Err(Error::UNEXPECTED);
++        }
++    }
++    Ok(())
++}
++
++fn fill_getentropy_or_file(dest: &mut [MaybeUninit<u8>]) -> Result<(), Error> {
++    for chunk in dest.chunks_mut(256) {
++        let res = unsafe {
++            libc::getentropy(chunk.as_mut_ptr().cast(), chunk.len())
++        };
++        if res == -1 {
++            let err = use_file::util_libc::last_os_error();
++            match err.raw_os_error() {
++                Some(libc::ENOSYS) | Some(libc::ENOTSUP) => {
++                    return use_file::fill_inner(dest);
++                }
++                _ => return Err(err),
++            }
++        } else if res != 0 {
++            return Err(Error::UNEXPECTED);
++        }
++    }
++    Ok(())
++}
+diff --git a/src/backends/use_file.rs b/src/backends/use_file.rs
+index 7b48d43..bf5f122 100644
+--- a/src/backends/use_file.rs
++++ b/src/backends/use_file.rs
+@@ -6,7 +6,7 @@ use core::{
+     sync::atomic::{AtomicI32, Ordering},
+ };
+ 
+-#[cfg(not(any(target_os = "android", target_os = "linux")))]
++#[cfg(not(any(target_os = "android", target_os = "linux", target_os = "sylixos")))]
+ pub use crate::util::{inner_u32, inner_u64};
+ 
+ #[path = "../util_libc.rs"]
+diff --git a/src/backends.rs b/src/backends.rs
+index 2c539df..1701e48 100644
+--- a/src/backends.rs
++++ b/src/backends.rs
+@@ -152,6 +152,10 @@ cfg_if! {
+     } else if #[cfg(target_os = "vxworks")] {
+         mod vxworks;
+         pub use vxworks::*;
++    } else if #[cfg(target_os = "sylixos")] {
++        mod use_file;
++        mod sylixos;
++        pub use sylixos::*;
+     } else if #[cfg(target_os = "solid_asp3")] {
+         mod solid;
+         pub use solid::*;
+diff --git a/src/util_libc.rs b/src/util_libc.rs
+index 24c53c0..726c2f5 100644
+--- a/src/util_libc.rs
++++ b/src/util_libc.rs
+@@ -2,7 +2,7 @@ use crate::Error;
+ use core::mem::MaybeUninit;
+ 
+ cfg_if! {
+-    if #[cfg(any(target_os = "netbsd", target_os = "openbsd", target_os = "android", target_os = "cygwin"))] {
++    if #[cfg(any(target_os = "netbsd", target_os = "openbsd", target_os = "android", target_os = "cygwin", target_os = "sylixos"))] {
+         use libc::__errno as errno_location;
+     } else if #[cfg(any(target_os = "linux", target_os = "emscripten", target_os = "hurd", target_os = "redox", target_os = "dragonfly"))] {
+         use libc::__errno_location as errno_location;

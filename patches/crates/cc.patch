@@ -1,0 +1,231 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 719bc51..c91d6c2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -86,7 +86,7 @@ missing_docs = "warn"
+ [lints.rust.unexpected_cfgs]
+ level = "allow"
+ priority = 0
+-check-cfg = ["cfg(disable_clang_cl_tests)"]
++check-cfg = ["cfg(disable_clang_cl_tests)", 'cfg(target_os, values("sylixos"))']
+ 
+ [profile.release]
+ opt-level = 3
+diff --git a/src/lib.rs b/src/lib.rs
+index f2ed7c9..852a492 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -3420,6 +3420,50 @@ impl Build {
+                     };
+                     cmd.push_cc_arg(arg.into());
+                 }
++
++                if target.os == "sylixos" {
++                    cmd.push_opt_unless_duplicate("-fPIC".into());
++                    match target.arch.as_ref() {
++                        "aarch64" => cmd.push_cc_args(&[
++                            "-ffixed-x18",
++                            "-mstrict-align",
++                            "-mno-outline-atomics",
++                            "-fno-short-enums",
++                            "-fsigned-char",
++                        ]),
++                        "x86_64" => cmd.push_cc_args(&[
++                            "-m64",
++                            "-mno-red-zone",
++                            "-mlong-double-64",
++                            "-fno-omit-frame-pointer",
++                            "-fno-short-enums",
++                            "-fsigned-char",
++                        ]),
++                        _ => cmd.push_cc_args(&["-fno-short-enums", "-fsigned-char"]),
++                    }
++                    let base_env = if target.arch == "x86_64" {
++                        self.get_env("SYLIXOS_X86_64_BASE")
++                            .filter(|v| !v.is_empty())
++                            .or_else(|| self.get_env("SYLIXOS_BASE"))
++                    } else {
++                        self.get_env("SYLIXOS_BASE")
++                    };
++                    if let Some(base) = base_env {
++                        let base = Path::new(&**base);
++                        for rel in [
++                            "libsylixos/SylixOS",
++                            "libsylixos/SylixOS/include",
++                            "libsylixos/SylixOS/include/network",
++                            "libcextern/libcextern/include",
++                        ] {
++                            let inc = base.join(rel);
++                            if inc.is_dir() {
++                                cmd.push_arg_str("-isystem");
++                                cmd.args.push(inc.into_os_string());
++                            }
++                        }
++                    }
++                }
+             }
+         }
+ 
+@@ -4792,7 +4836,55 @@ impl Build {
+                     match prefix {
+                         Some(prefix) => {
+                             let cc = if target.abi == "llvm" { clang } else { gnu };
+-                            format!("{prefix}-{cc}").into()
++                            let prog = format!("{prefix}-{cc}");
++                            if target.os == "sylixos" {
++                                let cc_env = if target.arch == "x86_64" {
++                                    "SYLIXOS_X86_64_CC"
++                                } else {
++                                    "SYLIXOS_CC"
++                                };
++                                let fallback_dir = if target.arch == "x86_64" {
++                                    "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin"
++                                } else {
++                                    "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin"
++                                };
++                                if let Some(sylixos_cc) =
++                                    self.get_env(cc_env).filter(|v| !v.is_empty())
++                                {
++                                    let cc_path = PathBuf::from(&**sylixos_cc);
++                                    if self.cpp {
++                                        let mut candidates = Vec::new();
++                                        if let Some(dir) =
++                                            cc_path.parent().filter(|p| !p.as_os_str().is_empty())
++                                        {
++                                            candidates.push(dir.join(format!("{prefix}-g++")));
++                                        }
++                                        if let Some(file_name) =
++                                            cc_path.file_name().and_then(|n| n.to_str())
++                                        {
++                                            if let Some(stem) = file_name.strip_suffix("-gcc") {
++                                                candidates.push(
++                                                    cc_path.with_file_name(format!("{stem}-g++")),
++                                                );
++                                            }
++                                        }
++                                        candidates.into_iter().find(|p| p.is_file()).unwrap_or(cc_path)
++                                    } else {
++                                        cc_path
++                                    }
++                                } else if self.which(Path::new(&prog), None).is_none() {
++                                    let fallback_bin = Path::new(fallback_dir).join(&prog);
++                                    if fallback_bin.is_file() {
++                                        fallback_bin
++                                    } else {
++                                        prog.into()
++                                    }
++                                } else {
++                                    prog.into()
++                                }
++                            } else {
++                                prog.into()
++                            }
+                         }
+                         None => default.into(),
+                     }
+@@ -5376,23 +5468,61 @@ impl Build {
+                             // fails to find one).
+                             //
+                             // The same applies to ranlib.
+-                            let chosen = ["", "-gcc"]
+-                                .iter()
+-                                .filter_map(|infix| {
+-                                    let target_p = format!("{prefix}{infix}-{tool}");
+-                                    let mut cmd = Command::new(&target_p);
+-                                    self.env.inherited().apply(&mut cmd);
+-                                    let status = cmd
+-                                        .arg("--version")
+-                                        .stdin(Stdio::null())
+-                                        .stdout(Stdio::null())
+-                                        .stderr(Stdio::null())
+-                                        .status()
+-                                        .ok()?;
+-                                    status.success().then_some(target_p)
++                            let sylixos_cc_tool = if target.os == "sylixos" {
++                                let cc_env = if target.arch == "x86_64" {
++                                    "SYLIXOS_X86_64_CC"
++                                } else {
++                                    "SYLIXOS_CC"
++                                };
++                                self.get_env(cc_env)
++                                    .filter(|v| !v.is_empty())
++                                    .and_then(|cc| {
++                                        let dir = Path::new(&**cc).parent()?;
++                                        if dir.as_os_str().is_empty() {
++                                            return None;
++                                        }
++                                        let candidate = dir.join(format!("{prefix}-{tool}"));
++                                        candidate
++                                            .is_file()
++                                            .then(|| candidate.to_string_lossy().into_owned())
++                                    })
++                            } else {
++                                None
++                            };
++                            let chosen = sylixos_cc_tool
++                                .or_else(|| {
++                                    ["", "-gcc"]
++                                        .iter()
++                                        .filter_map(|infix| {
++                                            let target_p = format!("{prefix}{infix}-{tool}");
++                                            let mut cmd = Command::new(&target_p);
++                                            self.env.inherited().apply(&mut cmd);
++                                            let status = cmd
++                                                .arg("--version")
++                                                .stdin(Stdio::null())
++                                                .stdout(Stdio::null())
++                                                .stderr(Stdio::null())
++                                                .status()
++                                                .ok()?;
++                                            status.success().then_some(target_p)
++                                        })
++                                        .next()
+                                 })
+-                                .next()
+-                                .unwrap_or_else(|| tool.to_string());
++                                .unwrap_or_else(|| {
++                                    if target.os == "sylixos" {
++                                        let fallback_dir = if target.arch == "x86_64" {
++                                            "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin"
++                                        } else {
++                                            "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin"
++                                        };
++                                        let fallback_bin = Path::new(fallback_dir)
++                                            .join(format!("{prefix}-{tool}"));
++                                        if fallback_bin.is_file() {
++                                            return fallback_bin.to_string_lossy().into_owned();
++                                        }
++                                    }
++                                    tool.to_string()
++                                });
+                             name = chosen.into();
+                             self.cmd(&name)
+                         }
+@@ -5421,6 +5551,7 @@ impl Build {
+         ("aarch64-unknown-linux-musl", "aarch64-linux-musl"),
+         ("aarch64-unknown-linux-relibc", "aarch64-linux-relibc"),
+         ("aarch64-unknown-netbsd", "aarch64--netbsd"),
++        ("aarch64-unknown-sylixos", "aarch64-sylixos-elf"),
+         ("aarch64-uwp-windows-gnu", "aarch64-w64-mingw32"),
+         ("aarch64_be-unknown-linux-gnu", "aarch64_be-linux-gnu"),
+         ("arm-unknown-linux-gnueabi", "arm-linux-gnueabi"),
+@@ -5524,6 +5655,7 @@ impl Build {
+         ("x86_64-rumprun-netbsd", "x86_64-rumprun-netbsd"),
+         ("x86_64-unknown-helenos", "amd64-helenos"),
+         ("x86_64-unknown-netbsd", "x86_64--netbsd"),
++        ("x86_64-unknown-sylixos", "x86_64-sylixos-elf"),
+         ("x86_64-uwp-windows-gnu", "x86_64-w64-mingw32"),
+         ("xtensa-esp32-espidf", "xtensa-esp-elf"),
+         ("xtensa-esp32-none-elf", "xtensa-esp-elf"),
+diff --git a/src/target/generated.rs b/src/target/generated.rs
+index f9cab6f..6fbd175 100644
+--- a/src/target/generated.rs
++++ b/src/target/generated.rs
+@@ -46,6 +46,7 @@ pub(crate) const LLVM_TARGETS: &[(&str, &str)] = &[
+     ("aarch64-unknown-qtee", "aarch64-unknown-none"),
+     ("aarch64-unknown-redox", "aarch64-unknown-redox"),
+     ("aarch64-unknown-serenity", "aarch64-unknown-serenity"),
++    ("aarch64-unknown-sylixos", "aarch64-unknown-none"),
+     ("aarch64-unknown-teeos", "aarch64-unknown-none"),
+     ("aarch64-unknown-trusty", "aarch64-unknown-unknown-musl"),
+     ("aarch64-unknown-uefi", "aarch64-unknown-uefi"),

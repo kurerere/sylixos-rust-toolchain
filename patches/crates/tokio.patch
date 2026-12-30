@@ -1,0 +1,34 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 305c933..ab888b2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1062,4 +1062,5 @@ check-cfg = [
+     "cfg(tokio_no_tuning_tests)",
+     "cfg(tokio_unstable)",
+     'cfg(target_os, values("cygwin"))',
++    'cfg(target_os, values("sylixos"))',
+ ]
+diff --git a/src/net/unix/ucred.rs b/src/net/unix/ucred.rs
+index bc16dcd..98c71e7 100644
+--- a/src/net/unix/ucred.rs
++++ b/src/net/unix/ucred.rs
+@@ -73,7 +73,8 @@ pub(crate) use self::impl_aix::get_peer_cred;
+     target_os = "hurd",
+     target_os = "nuttx",
+     target_os = "vita",
+-    target_os = "emscripten"
++    target_os = "emscripten",
++    target_os = "sylixos"
+ ))]
+ pub(crate) use self::impl_noproc::get_peer_cred;
+ 
+@@ -408,7 +409,8 @@ pub(crate) mod impl_aix {
+     target_os = "hurd",
+     target_os = "nuttx",
+     target_os = "vita",
+-    target_os = "emscripten"
++    target_os = "emscripten",
++    target_os = "sylixos"
+ ))]
+ pub(crate) mod impl_noproc {
+     use crate::net::unix::UnixStream;

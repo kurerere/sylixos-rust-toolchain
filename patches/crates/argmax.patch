@@ -1,0 +1,307 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index eb39124..cb74b2e 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -45,3 +45,7 @@ version = "1.17"
+ 
+ [target."cfg(unix)".dependencies.libc]
+ version = "0.2.127"
++
++[lints.rust.unexpected_cfgs]
++level = "warn"
++check-cfg = ['cfg(target_os, values("sylixos"))']
+diff --git a/src/lib.rs b/src/lib.rs
+index 386487b..91de5e9 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -35,13 +35,14 @@ use other as platform;
+ #[cfg(unix)]
+ use unix as platform;
+ 
+-#[cfg(test)]
++#[cfg(all(test, not(target_os = "sylixos")))]
+ mod experimental_limit;
+ 
+ #[derive(Debug)]
+ pub struct Command {
+     inner: process::Command,
+     remaining_argument_length: i64,
++    remaining_argument_count: Option<usize>,
+ }
+ 
+ impl Command {
+@@ -51,6 +52,8 @@ impl Command {
+             inner: process::Command::new(&program),
+             remaining_argument_length: platform::available_argument_length([program].iter())
+                 .unwrap_or(constants::REASONABLE_DEFAULT_LENGTH),
++            remaining_argument_count: platform::max_argument_count()
++                .map(|limit| limit.saturating_sub(1)),
+         }
+     }
+ 
+@@ -63,26 +66,33 @@ impl Command {
+         return io::ErrorKind::Other.into();
+     }
+ 
+-    /// Get the size of some arguments, if they'll fit.
+-    fn check_size<I, S>(&self, args: I) -> io::Result<i64>
++    fn check_size<I, S>(&self, args: I) -> io::Result<(i64, usize)>
+     where
+         I: IntoIterator<Item = S>,
+         S: AsRef<OsStr>,
+     {
+         let mut size = 0;
++        let mut count = 0usize;
+         for arg in args {
+             let arg = arg.as_ref();
+             if arg.len() as i64 > platform::max_single_argument_length() {
+                 return Err(Self::e2big());
+             }
+             size += platform::arg_size(arg);
++            count = count.checked_add(1).ok_or_else(Self::e2big)?;
+         }
+ 
+         if size > self.remaining_argument_length {
+             return Err(Self::e2big());
+         }
+ 
+-        Ok(size)
++        if let Some(remaining) = self.remaining_argument_count {
++            if count > remaining {
++                return Err(Self::e2big());
++            }
++        }
++
++        Ok((size, count))
+     }
+ 
+     /// Check if an additional argument would fit in the command.
+@@ -112,9 +122,12 @@ impl Command {
+         I: IntoIterator<Item = S> + Copy,
+         S: AsRef<OsStr>,
+     {
+-        let size = self.check_size(args)?;
++        let (size, count) = self.check_size(args)?;
+         self.inner.args(args);
+         self.remaining_argument_length -= size;
++        if let Some(remaining) = self.remaining_argument_count.as_mut() {
++            *remaining -= count;
++        }
+         Ok(self)
+     }
+ 
+@@ -172,10 +185,22 @@ mod tests {
+ 
+     #[test]
+     fn test_api() {
+-        let mut cmd = Command::new("echo");
+-        cmd.try_arg("Hello").expect("try_arg() to succeed");
+-        cmd.try_args(&["world", "!"])
+-            .expect("try_args() to succeed");
++        #[cfg(target_os = "sylixos")]
++        let mut cmd = {
++            let mut c = Command::new("/usr/local/bin/wc");
++            c.try_arg("-c").expect("try_arg() to succeed");
++            c.try_args(&["/etc/hosts", "/etc/hosts"])
++                .expect("try_args() to succeed");
++            c
++        };
++        #[cfg(not(target_os = "sylixos"))]
++        let mut cmd = {
++            let mut c = Command::new("echo");
++            c.try_arg("Hello").expect("try_arg() to succeed");
++            c.try_args(&["world", "!"])
++                .expect("try_args() to succeed");
++            c
++        };
+ 
+         cmd.current_dir(".");
+ 
+@@ -198,4 +223,34 @@ mod tests {
+         let status = cmd.status().expect("status() to succeed");
+         assert!(status.success());
+     }
++
++    #[test]
++    fn test_argument_count_limit_atomic() {
++        let mut cmd = Command::new("echo");
++        cmd.remaining_argument_count = Some(3);
++        assert!(cmd.args_would_fit(&["a", "b", "c"]));
++        assert!(!cmd.args_would_fit(&["a", "b", "c", "d"]));
++        assert!(cmd.try_args(&["a", "b"]).is_ok());
++        assert_eq!(cmd.remaining_argument_count, Some(1));
++        assert!(cmd.try_args(&["c", "d"]).is_err());
++        assert_eq!(cmd.remaining_argument_count, Some(1));
++        assert!(cmd.try_arg("c").is_ok());
++        assert_eq!(cmd.remaining_argument_count, Some(0));
++        assert!(cmd.try_arg("d").is_err());
++    }
++
++    #[cfg(target_os = "sylixos")]
++    #[test]
++    fn test_sylixos_budget_and_count_cap() {
++        let mut cmd = Command::new("/usr/local/bin/wc");
++        assert!(cmd.remaining_argument_length >= 16 * 1024);
++        assert_eq!(cmd.remaining_argument_count, Some(119));
++        for i in 0..119 {
++            assert!(cmd.try_arg(format!("f{i}")).is_ok());
++        }
++        assert_eq!(cmd.remaining_argument_count, Some(0));
++        assert!(!cmd.arg_would_fit("overflow"));
++        let err = cmd.try_arg("overflow").unwrap_err();
++        assert_eq!(err.raw_os_error(), Some(libc::E2BIG));
++    }
+ }
+diff --git a/src/other.rs b/src/other.rs
+index 6a1218c..2cb44ae 100644
+--- a/src/other.rs
++++ b/src/other.rs
+@@ -23,6 +23,10 @@ pub(crate) const fn max_single_argument_length() -> i64 {
+     MAX_SINGLE_ARGUMENT_LENGTH
+ }
+ 
++pub(crate) const fn max_argument_count() -> Option<usize> {
++    None
++}
++
+ #[test]
+ fn show_experimental_limit() {
+     use crate::experimental_limit::experimental_arg_limit;
+diff --git a/src/unix.rs b/src/unix.rs
+index 84d3982..5673fb3 100644
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -3,6 +3,7 @@
+ // 9b50adaaaa4fedc8bda6fcf32595ecf7a682fa8b. bfs is licensed under the BSD
+ // Zero Clause License, copyright Tavian Barnes <tavianator@tavianator.com>.
+ 
++#[cfg(not(target_os = "sylixos"))]
+ use std::env;
+ use std::ffi::OsStr;
+ 
+@@ -11,7 +12,12 @@ use once_cell::sync::Lazy;
+ 
+ use crate::constants::POINTER_SIZE_CONSERVATIVE;
+ 
++#[cfg(not(target_os = "sylixos"))]
+ const UPPER_BOUND_COMMAND_LINE_LENGTH: i64 = 16 * 1024 * 1024;
++#[cfg(target_os = "sylixos")]
++const SYLIXOS_ARG_MAX_BYTES: i64 = 64 * 1024;
++#[cfg(target_os = "sylixos")]
++const SYLIXOS_MAX_ARG_COUNT: usize = 120;
+ 
+ static PAGE_SIZE: Lazy<i64> = Lazy::new(|| {
+     sysconf(SysconfVar::PAGE_SIZE)
+@@ -29,6 +35,7 @@ pub static MAX_SINGLE_ARGUMENT_LENGTH: Lazy<i64> = Lazy::new(|| 32 * *PAGE_SIZE
+ 
+ /// Required size for a single KEY=VAR environment variable string and the
+ /// corresponding pointer in envp**.
++#[cfg(not(target_os = "sylixos"))]
+ fn environment_variable_size<O: AsRef<OsStr>>(key: O, value: O) -> i64 {
+     POINTER_SIZE_CONSERVATIVE // size for the pointer in envp**
+       + key.as_ref().len() as i64     // size for the variable name
+@@ -38,6 +45,7 @@ fn environment_variable_size<O: AsRef<OsStr>>(key: O, value: O) -> i64 {
+ }
+ 
+ /// Required size to store all environment variables
++#[cfg(not(target_os = "sylixos"))]
+ fn size_of_environment() -> i64 {
+     env::vars_os()
+         .map(|(key, value)| environment_variable_size(&key, &value))
+@@ -56,50 +64,66 @@ pub(crate) fn arg_size<O: AsRef<OsStr>>(arg: O) -> i64 {
+ pub(crate) fn available_argument_length<O: AsRef<OsStr>>(
+     fixed_args: impl Iterator<Item = O>,
+ ) -> Option<i64> {
+-    let mut arg_max = sysconf(SysconfVar::ARG_MAX).ok().flatten()? as i64;
+-
+-    if arg_max < 0 {
+-        arg_max = UPPER_BOUND_COMMAND_LINE_LENGTH;
++    #[cfg(target_os = "sylixos")]
++    {
++        let mut arg_max = SYLIXOS_ARG_MAX_BYTES;
++        arg_max -= fixed_args.map(|a| arg_size(a.as_ref())).sum::<i64>();
++        arg_max -= POINTER_SIZE_CONSERVATIVE;
++        arg_max -= 2048;
++        if arg_max < 0 {
++            arg_max = 0;
++        }
++        return Some(arg_max);
+     }
+ 
+-    if cfg!(all(target_os = "illumos", target_pointer_width = "64")) {
+-        // When a 64-bit rust retrieves ARG_MAX, it will get the value that
+-        // applies to 64-bit binaries which is twice that allowed for 32-bit.
+-        // Since we may well be exec()ing a 32-bit binary, reduce the limit.
+-        arg_max /= 2;
+-    }
++    #[cfg(not(target_os = "sylixos"))]
++    {
++        let mut arg_max = sysconf(SysconfVar::ARG_MAX).ok().flatten()? as i64;
+ 
+-    // We have to share space with the environment variables
+-    arg_max -= size_of_environment();
+-    // Account for the terminating NULL entry
+-    arg_max -= POINTER_SIZE_CONSERVATIVE;
++        if arg_max < 0 {
++            arg_max = UPPER_BOUND_COMMAND_LINE_LENGTH;
++        }
+ 
+-    // Account for the arguments so far
+-    arg_max -= fixed_args.map(|a| arg_size(a.as_ref())).sum::<i64>();
+-    // Account for the terminating NULL entry
+-    arg_max -= POINTER_SIZE_CONSERVATIVE;
++        if cfg!(all(target_os = "illumos", target_pointer_width = "64")) {
++            arg_max /= 2;
++        }
+ 
+-    // Assume arguments are counted with the granularity of a single page,
+-    // so allow a one page cushion to account for rounding up
+-    arg_max -= *PAGE_SIZE;
++        arg_max -= size_of_environment();
++        arg_max -= POINTER_SIZE_CONSERVATIVE;
+ 
+-    // POSIX recommends an additional 2048 bytes of headroom
+-    arg_max -= 2048;
++        arg_max -= fixed_args.map(|a| arg_size(a.as_ref())).sum::<i64>();
++        arg_max -= POINTER_SIZE_CONSERVATIVE;
+ 
+-    if arg_max < 0 {
+-        arg_max = 0;
+-    } else if arg_max > UPPER_BOUND_COMMAND_LINE_LENGTH {
+-        arg_max = UPPER_BOUND_COMMAND_LINE_LENGTH;
+-    }
++        arg_max -= *PAGE_SIZE;
++
++        arg_max -= 2048;
++
++        if arg_max < 0 {
++            arg_max = 0;
++        } else if arg_max > UPPER_BOUND_COMMAND_LINE_LENGTH {
++            arg_max = UPPER_BOUND_COMMAND_LINE_LENGTH;
++        }
+ 
+-    Some(arg_max)
++        Some(arg_max)
++    }
+ }
+ 
+ pub(crate) fn max_single_argument_length() -> i64 {
+     *MAX_SINGLE_ARGUMENT_LENGTH
+ }
+ 
+-#[cfg(test)]
++pub(crate) const fn max_argument_count() -> Option<usize> {
++    #[cfg(target_os = "sylixos")]
++    {
++        Some(SYLIXOS_MAX_ARG_COUNT)
++    }
++    #[cfg(not(target_os = "sylixos"))]
++    {
++        None
++    }
++}
++
++#[cfg(all(test, not(target_os = "sylixos")))]
+ mod tests {
+     use crate::experimental_limit::experimental_arg_limit;
+ 

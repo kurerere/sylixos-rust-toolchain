@@ -1,0 +1,41 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index d9758d0..f372a66 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -44,3 +44,7 @@ version = "0.2.26"
+ 
+ [target.'cfg(target_os = "hermit")'.dependencies.hermit-abi]
+ version = "0.5.0"
++
++[lints.rust.unexpected_cfgs]
++level = "warn"
++check-cfg = ['cfg(target_os, values("sylixos"))']
+diff --git a/src/lib.rs b/src/lib.rs
+index 3583b3e..c45804d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -427,6 +427,16 @@ fn get_num_cpus() -> usize {
+     }
+ }
+ 
++#[cfg(target_os = "sylixos")]
++fn get_num_cpus() -> usize {
++    let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
++    if cpus < 1 {
++        1
++    } else {
++        cpus as usize
++    }
++}
++
+ #[cfg(target_os = "hermit")]
+ fn get_num_cpus() -> usize {
+     unsafe { hermit_abi::get_processor_count() }
+@@ -447,6 +457,7 @@ fn get_num_cpus() -> usize {
+     target_os = "netbsd",
+     target_os = "haiku",
+     target_os = "hermit",
++    target_os = "sylixos",
+     windows,
+ )))]
+ fn get_num_cpus() -> usize {

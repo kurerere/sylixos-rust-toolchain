@@ -1,0 +1,57 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index e95213e..b697ec6 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -37,3 +37,7 @@ path = "src/lib.rs"
+ [[example]]
+ name = "probe"
+ path = "examples/probe.rs"
++
++[lints.rust.unexpected_cfgs]
++level = "warn"
++check-cfg = ['cfg(target_os, values("sylixos"))']
+diff --git a/src/lib.rs b/src/lib.rs
+index e108a19..5b9bf88 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -156,13 +156,17 @@ const CERTIFICATE_DIRS: &[&str] = &["/etc/openssl/certs"];
+ #[cfg(target_os = "aix")]
+ const CERTIFICATE_DIRS: &[&str] = &["/var/ssl/certs"];
+ 
++#[cfg(target_os = "sylixos")]
++const CERTIFICATE_DIRS: &[&str] = &["/lib/jsre/certs", "/etc/ssl/certs"];
++
+ #[cfg(not(any(
+     target_os = "linux",
+     target_os = "freebsd",
+     target_os = "illumos",
+     target_os = "solaris",
+     target_os = "netbsd",
+-    target_os = "aix"
++    target_os = "aix",
++    target_os = "sylixos"
+ )))]
+ const CERTIFICATE_DIRS: &[&str] = &["/etc/ssl/certs"];
+ 
+@@ -207,6 +211,13 @@ const CERTIFICATE_FILE_NAMES: &[&str] = &["/data/data/com.termux/files/usr/etc/t
+ #[cfg(target_os = "haiku")] // https://github.com/rustls/openssl-probe/pull/4
+ const CERTIFICATE_FILE_NAMES: &[&str] = &["/boot/system/data/ssl/CARootCertificates.pem"];
+ 
++#[cfg(target_os = "sylixos")]
++const CERTIFICATE_FILE_NAMES: &[&str] = &[
++    "/lib/jsre/certs/ca-certificates.crt",
++    "/etc/ssl/certs/ca-certificates.crt",
++    "/etc/ssl/cert.pem",
++];
++
+ #[cfg(not(any(
+     target_os = "linux",
+     target_os = "freebsd",
+@@ -217,6 +228,7 @@ const CERTIFICATE_FILE_NAMES: &[&str] = &["/boot/system/data/ssl/CARootCertifica
+     target_os = "illumos",
+     target_os = "android",
+     target_os = "haiku",
++    target_os = "sylixos",
+ )))]
+ const CERTIFICATE_FILE_NAMES: &[&str] = &["/etc/ssl/certs/ca-certificates.crt"];
+ 

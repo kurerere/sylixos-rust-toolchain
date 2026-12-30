@@ -1,0 +1,22 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 87ae5f6..fae7e9c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -64,4 +64,4 @@ features = [
+ [lints.rust.unexpected_cfgs]
+ level = "warn"
+ priority = 0
+-check-cfg = ['cfg(target_os, values("cygwin"))']
++check-cfg = ['cfg(target_os, values("cygwin"))', 'cfg(target_os, values("sylixos"))']
+diff --git a/src/unix.rs b/src/unix.rs
+index fc43b26..73132be 100644
+--- a/src/unix.rs
++++ b/src/unix.rs
+@@ -80,6 +80,7 @@ extern "C" {
+             target_os = "nuttx",
+             target_os = "vxworks",
+             target_os = "cygwin",
++            target_os = "sylixos",
+             target_env = "newlib"
+         ),
+         link_name = "__errno"

@@ -1,0 +1,445 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index e6939e2..780eb4c 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -150,4 +150,5 @@ priority = 0
+ check-cfg = [
+     "cfg(mio_unsupported_force_poll_poll)",
+     "cfg(mio_unsupported_force_waker_pipe)",
++    'cfg(target_os, values("sylixos"))',
+ ]
+diff --git a/src/poll.rs b/src/poll.rs
+index e114223..fe6fa85 100644
+--- a/src/poll.rs
++++ b/src/poll.rs
+@@ -13,7 +13,8 @@
+         target_os = "qnx",
+         target_os = "vita",
+         target_os = "cygwin",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "sylixos"
+     )),
+ ))]
+ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, RawFd};
+@@ -456,7 +457,8 @@ impl Poll {
+         target_os = "qnx",
+         target_os = "vita",
+         target_os = "cygwin",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "sylixos"
+     )),
+ ))]
+ impl AsRawFd for Poll {
+@@ -761,7 +763,8 @@ impl fmt::Debug for Registry {
+         target_os = "qnx",
+         target_os = "vita",
+         target_os = "cygwin",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "sylixos"
+     )),
+ ))]
+ impl AsFd for Registry {
+@@ -785,7 +788,8 @@ impl AsFd for Registry {
+         target_os = "qnx",
+         target_os = "vita",
+         target_os = "cygwin",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "sylixos"
+     )),
+ ))]
+ impl AsRawFd for Registry {
+@@ -808,7 +812,8 @@ cfg_os_poll! {
+             target_os = "qnx",
+             target_os = "vita",
+             target_os = "cygwin",
+-            target_os = "horizon"
++            target_os = "horizon",
++            target_os = "sylixos"
+         )),
+     ))]
+     #[test]
+diff --git a/src/sys/unix/mod.rs b/src/sys/unix/mod.rs
+index 3a99c7a..8df76ed 100644
+--- a/src/sys/unix/mod.rs
++++ b/src/sys/unix/mod.rs
+@@ -57,7 +57,8 @@ cfg_os_poll! {
+         target_os = "vita",
+         target_os = "cygwin",
+         target_os = "wasi",
+-        target_os = "horizon"
++        target_os = "horizon",
++        target_os = "sylixos"
+     ), path = "selector/poll.rs")]
+     mod selector;
+     pub(crate) use self::selector::*;
+@@ -72,6 +73,7 @@ cfg_os_poll! {
+             target_os = "hermit",
+             target_os = "illumos",
+             target_os = "linux",
++            target_os = "sylixos",
+         )
+     ), path = "waker/eventfd.rs")]
+     #[cfg_attr(all(
+diff --git a/src/sys/unix/net.rs b/src/sys/unix/net.rs
+index b519a07..488ecd0 100644
+--- a/src/sys/unix/net.rs
++++ b/src/sys/unix/net.rs
+@@ -26,6 +26,7 @@ pub(crate) fn new_socket(domain: libc::c_int, socket_type: libc::c_int) -> io::R
+         target_os = "solaris",
+         target_os = "hermit",
+         target_os = "cygwin",
++        target_os = "sylixos",
+     ))]
+     let socket_type = socket_type | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
+     // WASI doesn't have the concept of `fork`ing or `exec`ing processes, so
+@@ -144,8 +145,9 @@ pub(crate) fn socket_addr(addr: &SocketAddr) -> (SocketAddrCRepr, libc::socklen_
+                     target_os = "hermit",
+                     target_os = "nto",
+                     target_os = "qnx",
++                    target_os = "sylixos",
+                 ))]
+-                sin_len: 0,
++                sin_len: size_of::<libc::sockaddr_in>() as u8,
+                 #[cfg(target_os = "vita")]
+                 sin_vport: addr.port().to_be(),
+             };
+@@ -181,8 +183,9 @@ pub(crate) fn socket_addr(addr: &SocketAddr) -> (SocketAddrCRepr, libc::socklen_
+                     target_os = "nto",
+                     target_os = "qnx",
+                     target_os = "hermit",
++                    target_os = "sylixos",
+                 ))]
+-                sin6_len: 0,
++                sin6_len: size_of::<libc::sockaddr_in6>() as u8,
+                 #[cfg(target_os = "vita")]
+                 sin6_vport: addr.port().to_be(),
+                 #[cfg(any(target_os = "illumos", target_os = "solaris"))]
+diff --git a/src/sys/unix/pipe.rs b/src/sys/unix/pipe.rs
+index f190c7e..e0b1ad8 100644
+--- a/src/sys/unix/pipe.rs
++++ b/src/sys/unix/pipe.rs
+@@ -25,6 +25,7 @@ pub(crate) fn new_raw() -> io::Result<[RawFd; 2]> {
+         target_os = "vita",
+         target_os = "cygwin",
+         target_os = "nuttx",
++        target_os = "sylixos",
+     ))]
+     unsafe {
+         if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) != 0 {
+@@ -590,7 +591,7 @@ impl From<OwnedFd> for Receiver {
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "aix", target_os = "illumos", target_os = "solaris", target_os = "vita")))]
++#[cfg(not(any(target_os = "aix", target_os = "illumos", target_os = "solaris", target_os = "vita", target_os = "sylixos")))]
+ fn set_nonblocking(fd: RawFd, nonblocking: bool) -> io::Result<()> {
+     let value = nonblocking as libc::c_int;
+     if unsafe { libc::ioctl(fd, libc::FIONBIO, &value) } == -1 {
+@@ -600,7 +601,7 @@ fn set_nonblocking(fd: RawFd, nonblocking: bool) -> io::Result<()> {
+     }
+ }
+ 
+-#[cfg(any(target_os = "aix", target_os = "illumos", target_os = "solaris", target_os = "vita"))]
++#[cfg(any(target_os = "aix", target_os = "illumos", target_os = "solaris", target_os = "vita", target_os = "sylixos"))]
+ fn set_nonblocking(fd: RawFd, nonblocking: bool) -> io::Result<()> {
+     let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+     if flags < 0 {
+diff --git a/src/sys/unix/selector/poll.rs b/src/sys/unix/selector/poll.rs
+index b906835..68afa08 100644
+--- a/src/sys/unix/selector/poll.rs
++++ b/src/sys/unix/selector/poll.rs
+@@ -134,6 +134,7 @@ struct Fds {
+     /// The map of each file descriptor to data associated with it. This does not include the file
+     /// descriptors created by the internal notify waker.
+     fd_data: HashMap<RawFd, FdData>,
++    next_poll_idx: usize,
+ }
+ 
+ /// Transparent wrapper around `libc::pollfd`, used to support `Debug` derives without adding the
+@@ -180,6 +181,7 @@ impl SelectorState {
+                     Vec::new()
+                 },
+                 fd_data: HashMap::new(),
++                next_poll_idx: 0,
+             }),
+             pending_removal: Mutex::new(Vec::new()),
+             pending_wake_token: Mutex::new(None),
+@@ -194,6 +196,11 @@ impl SelectorState {
+     pub fn select(&self, events: &mut Events, mut timeout: Option<Duration>) -> io::Result<()> {
+         events.clear();
+ 
++        let max_events = events.capacity();
++        if max_events == 0 {
++            return Ok(());
++        }
++
+         let mut fds = self.fds.lock().unwrap();
+ 
+         // Keep track of fds that receive POLLHUP or POLLERR (i.e. won't receive further
+@@ -227,19 +234,20 @@ impl SelectorState {
+ 
+             let waker_events;
+             let notified;
+-            let mut num_fd_events;
++            let num_ready_fds;
+             if self.notify_waker.fd().is_some() {
+                 waker_events = fds.poll_fds[0].0.revents;
+                 notified = waker_events != 0;
+-                num_fd_events = if notified { num_events - 1 } else { num_events }
++                num_ready_fds = if notified { num_events - 1 } else { num_events };
+             } else {
+                 waker_events = 0;
+                 notified = self.notify_waker.woken();
+-                num_fd_events = num_events;
+-            };
++                num_ready_fds = num_events;
++            }
+ 
+             let pending_wake_token = self.pending_wake_token.lock().unwrap().take();
+ 
++            let mut num_fd_events = num_ready_fds;
+             if notified {
+                 self.notify_waker.ack_and_reset();
+                 if pending_wake_token.is_some() {
+@@ -247,19 +255,13 @@ impl SelectorState {
+                 }
+             }
+ 
+-            // We now check whether this poll was performed with descriptors which were pending
+-            // for removal and filter out any matching.
+             let mut pending_removal_guard = self.pending_removal.lock().unwrap();
+             let mut pending_removal = std::mem::replace(pending_removal_guard.as_mut(), Vec::new());
+             drop(pending_removal_guard);
+ 
+-            // Store the events if there were any.
+-            if num_fd_events > 0 {
++            if num_fd_events > 0 || pending_wake_token.is_some() {
+                 let fds = &mut *fds;
+ 
+-                events.reserve(num_fd_events);
+-
+-                // Add synthetic events we picked up from calls to wake()
+                 if let Some(pending_wake_token) = pending_wake_token {
+                     events.push(Event {
+                         token: pending_wake_token,
+@@ -267,16 +269,35 @@ impl SelectorState {
+                     });
+                 }
+ 
+-                for fd_data in fds.fd_data.values_mut() {
+-                    let PollFd(poll_fd) = &mut fds.poll_fds[fd_data.poll_fds_index];
++                let first_fd_idx = usize::from(self.notify_waker.fd().is_some());
++                let user_fd_count = fds.poll_fds.len().saturating_sub(first_fd_idx);
++                if user_fd_count > 0 && num_ready_fds > 0 && events.len() < max_events {
++                    let start = fds.next_poll_idx % user_fd_count;
++                    let mut seen_ready = 0;
++                    let mut next_cursor = start;
++
++                    for step in 0..user_fd_count {
++                        let rel = (start + step) % user_fd_count;
++                        let poll_fd = &mut fds.poll_fds[first_fd_idx + rel].0;
++                        if poll_fd.revents == 0 {
++                            continue;
++                        }
++                        seen_ready += 1;
+ 
+-                    if pending_removal.contains(&poll_fd.fd) {
+-                        // Fd was removed while poll was running
+-                        continue;
+-                    }
++                        if pending_removal.contains(&poll_fd.fd) {
++                            if seen_ready == num_ready_fds {
++                                break;
++                            }
++                            continue;
++                        }
++
++                        let Some(fd_data) = fds.fd_data.get(&poll_fd.fd) else {
++                            if seen_ready == num_ready_fds {
++                                break;
++                            }
++                            continue;
++                        };
+ 
+-                    if poll_fd.revents != 0 {
+-                        // Store event
+                         events.push(Event {
+                             token: fd_data.token,
+                             events: poll_fd.revents,
+@@ -287,21 +308,18 @@ impl SelectorState {
+                             closed_raw_fds.push(poll_fd.fd);
+                         }
+ 
+-                        // Remove the interest which just got triggered the IoSourceState's do_io
+-                        // wrapper used with this selector will add back the interest using
+-                        // reregister.
+                         poll_fd.events &= !poll_fd.revents;
++                        next_cursor = (rel + 1) % user_fd_count;
+ 
+-                        // Minor optimization to potentially avoid looping n times where n is the
+-                        // number of input fds (i.e. we might loop between m and n times where m is
+-                        // the number of fds with revents != 0).
+-                        if events.len() == num_fd_events {
++                        if events.len() == max_events || seen_ready == num_ready_fds {
+                             break;
+                         }
+                     }
++
++                    fds.next_poll_idx = next_cursor;
+                 }
+ 
+-                break; // No more polling.
++                break;
+             }
+ 
+             // If we didn't break above it means we got woken up internally (for example for adding an fd), so we poll again.
+@@ -580,11 +598,25 @@ pub mod event {
+     }
+ 
+     pub fn is_readable(event: &Event) -> bool {
+-        (event.events & libc::POLLIN) != 0 || (event.events & POLLPRI) != 0
++        #[cfg(target_os = "sylixos")]
++        {
++            (event.events & (libc::POLLIN | POLLPRI | libc::POLLHUP | libc::POLLERR)) != 0
++        }
++        #[cfg(not(target_os = "sylixos"))]
++        {
++            (event.events & libc::POLLIN) != 0 || (event.events & POLLPRI) != 0
++        }
+     }
+ 
+     pub fn is_writable(event: &Event) -> bool {
+-        (event.events & libc::POLLOUT) != 0
++        #[cfg(target_os = "sylixos")]
++        {
++            (event.events & (libc::POLLOUT | libc::POLLHUP | libc::POLLERR)) != 0
++        }
++        #[cfg(not(target_os = "sylixos"))]
++        {
++            (event.events & libc::POLLOUT) != 0
++        }
+     }
+ 
+     pub fn is_error(event: &Event) -> bool {
+@@ -599,12 +631,19 @@ pub mod event {
+     }
+ 
+     pub fn is_write_closed(event: &Event) -> bool {
+-        // Both halves of the socket have closed
+-        (event.events & libc::POLLHUP) != 0
+-            // Unix pipe write end has closed
+-            || ((event.events & libc::POLLOUT) != 0 && (event.events & libc::POLLERR) != 0)
+-            // The other side (read end) of a Unix pipe has closed.
+-            || (event.events == libc::POLLERR)
++        #[cfg(target_os = "sylixos")]
++        {
++            (event.events & (libc::POLLHUP | libc::POLLERR)) != 0
++        }
++        #[cfg(not(target_os = "sylixos"))]
++        {
++            // Both halves of the socket have closed
++            (event.events & libc::POLLHUP) != 0
++                // Unix pipe write end has closed
++                || ((event.events & libc::POLLOUT) != 0 && (event.events & libc::POLLERR) != 0)
++                // The other side (read end) of a Unix pipe has closed.
++                || (event.events == libc::POLLERR)
++        }
+     }
+ 
+     pub fn is_priority(event: &Event) -> bool {
+diff --git a/src/sys/unix/tcp.rs b/src/sys/unix/tcp.rs
+index f322a75..cfd308f 100644
+--- a/src/sys/unix/tcp.rs
++++ b/src/sys/unix/tcp.rs
+@@ -75,6 +75,7 @@ pub(crate) fn accept(listener: &net::TcpListener) -> io::Result<(net::TcpStream,
+         target_os = "solaris",
+         target_os = "cygwin",
+         target_os = "nuttx",
++        target_os = "sylixos",
+     ))]
+     let stream = {
+         syscall!(accept4(
+diff --git a/src/sys/unix/uds/mod.rs b/src/sys/unix/uds/mod.rs
+index 2b4a78f..4a3cf6c 100644
+--- a/src/sys/unix/uds/mod.rs
++++ b/src/sys/unix/uds/mod.rs
+@@ -88,6 +88,10 @@ fn unix_addr(address: &SocketAddr) -> (libc::sockaddr_un, libc::socklen_t) {
+         }
+     }
+     addrlen = usize::min(addrlen, mem::size_of::<libc::sockaddr_un>());
++    #[cfg(target_os = "sylixos")]
++    {
++        sockaddr.sun_len = addrlen as u8;
++    }
+ 
+     // SAFETY: the length is fine to cast to `socklen_t` as it's 32 bits and the
+     // address can be at most `SUN_LEN` bytes.
+@@ -119,12 +123,6 @@ where
+     syscall!(socketpair(libc::AF_UNIX, flags, 0, fds.as_mut_ptr()))?;
+     let pair = unsafe { (T::from_raw_fd(fds[0]), T::from_raw_fd(fds[1])) };
+ 
+-    // Darwin (and others) doesn't have SOCK_NONBLOCK or SOCK_CLOEXEC.
+-    //
+-    // In order to set those flags, additional `fcntl` sys calls must be
+-    // performed. If a `fnctl` fails after the sockets have been created,
+-    // the file descriptors will leak. Creating `pair` above ensures that if
+-    // there is an error, the file descriptors are closed.
+     #[cfg(any(
+         target_os = "aix",
+         target_os = "haiku",
+diff --git a/src/sys/unix/waker/eventfd.rs b/src/sys/unix/waker/eventfd.rs
+index ba533e1..3a65bcb 100644
+--- a/src/sys/unix/waker/eventfd.rs
++++ b/src/sys/unix/waker/eventfd.rs
+@@ -50,15 +50,15 @@ impl Waker {
+         self.reset()?;
+ 
+         let buf: [u8; 8] = 1u64.to_ne_bytes();
+-        match (&self.fd).write(&buf) {
+-            Ok(_) => Ok(()),
+-            Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => {
+-                // Writing only blocks if the counter is going to overflow.
+-                // So we'll reset the counter to 0 and wake it again.
+-                self.reset()?;
+-                self.wake()
++        loop {
++            match (&self.fd).write(&buf) {
++                Ok(_) => return Ok(()),
++                Err(ref err) if err.kind() == io::ErrorKind::Interrupted => continue,
++                Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => {
++                    self.reset()?;
++                }
++                Err(err) => return Err(err),
+             }
+-            Err(err) => Err(err),
+         }
+     }
+ 
+@@ -82,12 +82,17 @@ impl Waker {
+     #[allow(clippy::unused_io_amount)] // Don't care about partial reads.
+     fn reset(&self) -> io::Result<()> {
+         let mut buf: [u8; 8] = 0u64.to_ne_bytes();
+-        match (&self.fd).read(&mut buf) {
+-            Ok(_) => Ok(()),
+-            // If the `Waker` hasn't been awoken yet this will return a
+-            // `WouldBlock` error which we can safely ignore.
+-            Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => Ok(()),
+-            Err(err) => Err(err),
++        loop {
++            match (&self.fd).read(&mut buf) {
++                Ok(0) => return Ok(()),
++                Ok(_) => {
++                    #[cfg(not(target_os = "sylixos"))]
++                    return Ok(());
++                }
++                Err(ref err) if err.kind() == io::ErrorKind::Interrupted => continue,
++                Err(ref err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(()),
++                Err(err) => return Err(err),
++            }
+         }
+     }
+ }

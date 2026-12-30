@@ -1,0 +1,1842 @@
+diff --git a/build.rs b/build.rs
+index eb27943..6207144 100644
+--- a/build.rs
++++ b/build.rs
+@@ -32,4 +32,5 @@ fn main() {
+     println!("cargo:rustc-check-cfg=cfg(qemu)");
+     // Cygwin target, added in 1.86
+     println!("cargo:rustc-check-cfg=cfg(target_os, values(\"cygwin\"))");
++    println!("cargo:rustc-check-cfg=cfg(target_os, values(\"sylixos\"))");
+ }
+diff --git a/src/dir.rs b/src/dir.rs
+index b514212..b529014 100644
+--- a/src/dir.rs
++++ b/src/dir.rs
+@@ -64,6 +64,7 @@ impl Dir {
+     }
+ 
+     /// Opens the given path as with `fcntl::openat`.
++    #[cfg(not(target_os = "sylixos"))]
+     pub fn openat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+         dirfd: Fd,
+         path: &P,
+@@ -282,7 +283,9 @@ impl Entry {
+     #[allow(clippy::unnecessary_cast)]
+     pub fn ino(&self) -> u64 {
+         cfg_if! {
+-            if #[cfg(any(target_os = "aix",
++            if #[cfg(target_os = "sylixos")] {
++                0u64
++            } else if #[cfg(any(target_os = "aix",
+                          target_os = "emscripten",
+                          target_os = "fuchsia",
+                          target_os = "haiku",
+diff --git a/src/errno.rs b/src/errno.rs
+index 497e33d..1926621 100644
+--- a/src/errno.rs
++++ b/src/errno.rs
+@@ -24,7 +24,12 @@ cfg_if! {
+         unsafe fn errno_location() -> *mut c_int {
+             unsafe { libc::__error() }
+         }
+-    } else if #[cfg(any(target_os = "android", netbsdlike, target_os = "cygwin"))] {
++    } else if #[cfg(any(
++        target_os = "android",
++        netbsdlike,
++        target_os = "cygwin",
++        target_os = "sylixos"
++    ))] {
+         unsafe fn errno_location() -> *mut c_int {
+             unsafe { libc::__errno() }
+         }
+@@ -281,6 +286,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ECHRNG => "Channel number out of range",
+ 
+@@ -291,6 +297,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EL2NSYNC => "Level 2 not synchronized",
+ 
+@@ -301,6 +308,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EL3HLT => "Level 3 halted",
+ 
+@@ -311,6 +319,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EL3RST => "Level 3 reset",
+ 
+@@ -321,6 +330,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ELNRNG => "Link number out of range",
+ 
+@@ -331,6 +341,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EUNATCH => "Protocol driver not attached",
+ 
+@@ -341,6 +352,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOCSI => "No CSI structure available",
+ 
+@@ -351,6 +363,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EL2HLT => "Level 2 halted",
+ 
+@@ -360,6 +373,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBADE => "Invalid exchange",
+ 
+@@ -369,6 +383,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBADR => "Invalid request descriptor",
+ 
+@@ -378,6 +393,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EXFULL => "Exchange full",
+ 
+@@ -387,6 +403,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOANO => "No anode",
+ 
+@@ -396,6 +413,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBADRQC => "Invalid request code",
+ 
+@@ -405,6 +423,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBADSLT => "Invalid slot",
+ 
+@@ -414,6 +433,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBFONT => "Bad font file format",
+ 
+@@ -424,6 +444,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOSTR => "Device not a stream",
+ 
+@@ -434,6 +455,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENODATA => "No data available",
+ 
+@@ -444,6 +466,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ETIME => "Timer expired",
+ 
+@@ -454,6 +477,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOSR => "Out of streams resources",
+ 
+@@ -463,6 +487,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENONET => "Machine is not on the network",
+ 
+@@ -472,6 +497,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOPKG => "Package not installed",
+ 
+@@ -482,6 +508,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EREMOTE => "Object is remote",
+ 
+@@ -491,6 +518,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "aix",
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         ENOLINK => "Link has been severed",
+ 
+@@ -500,6 +528,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EADV => "Advertise error",
+ 
+@@ -509,6 +538,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ESRMNT => "Srmount error",
+ 
+@@ -518,6 +548,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ECOMM => "Communication error on send",
+ 
+@@ -528,6 +559,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EPROTO => "Protocol error",
+ 
+@@ -537,6 +569,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "aix",
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         EMULTIHOP => "Multihop attempted",
+ 
+@@ -545,6 +578,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EDOTDOT => "RFS specific error",
+ 
+@@ -554,6 +588,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBADMSG => "Not a data message",
+ 
+@@ -577,6 +612,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOTUNIQ => "Name not unique on network",
+ 
+@@ -586,6 +622,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EBADFD => "File descriptor in bad state",
+ 
+@@ -595,6 +632,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EREMCHG => "Remote address changed",
+ 
+@@ -604,6 +642,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ELIBACC => "Can not access a needed shared library",
+ 
+@@ -613,6 +652,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ELIBBAD => "Accessing a corrupted shared library",
+ 
+@@ -622,6 +662,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ELIBSCN => ".lib section in a.out corrupted",
+ 
+@@ -631,6 +672,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ELIBMAX => "Attempting to link in too many shared libraries",
+ 
+@@ -641,6 +683,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ELIBEXEC => "Cannot exec a shared library directly",
+ 
+@@ -652,6 +695,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "openbsd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EILSEQ => "Illegal byte sequence",
+ 
+@@ -661,6 +705,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "aix",
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         ERESTART => "Interrupted system call should be restarted",
+ 
+@@ -670,6 +715,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ESTRPIPE => "Streams pipe error",
+ 
+@@ -679,6 +725,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EUSERS => "Too many users",
+ 
+@@ -689,6 +736,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "redox",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EOPNOTSUPP => "Operation not supported on transport endpoint",
+ 
+@@ -698,6 +746,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ESTALE => "Stale file handle",
+ 
+@@ -705,6 +754,7 @@ fn desc(errno: Errno) -> &'static str {
+             linux_android,
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         EUCLEAN => "Structure needs cleaning",
+ 
+@@ -712,6 +762,7 @@ fn desc(errno: Errno) -> &'static str {
+             linux_android,
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         ENOTNAM => "Not a XENIX named type file",
+ 
+@@ -719,6 +770,7 @@ fn desc(errno: Errno) -> &'static str {
+             linux_android,
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         ENAVAIL => "No XENIX semaphores available",
+ 
+@@ -726,6 +778,7 @@ fn desc(errno: Errno) -> &'static str {
+             linux_android,
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         EISNAM => "Is a named type file",
+ 
+@@ -733,6 +786,7 @@ fn desc(errno: Errno) -> &'static str {
+             linux_android,
+             target_os = "fuchsia",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         EREMOTEIO => "Remote I/O error",
+ 
+@@ -741,6 +795,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EDQUOT => "Quota exceeded",
+ 
+@@ -751,6 +806,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "dragonfly",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOMEDIUM => "No medium found",
+ 
+@@ -759,6 +815,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "openbsd",
+             target_os = "emscripten",
++            target_os = "sylixos",
+         ))]
+         EMEDIUMTYPE => "Wrong medium type",
+ 
+@@ -769,6 +826,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "haiku",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ECANCELED => "Operation canceled",
+ 
+@@ -807,6 +865,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "hurd",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         EOWNERDEAD => "Owner died",
+ 
+@@ -819,6 +878,7 @@ fn desc(errno: Errno) -> &'static str {
+             target_os = "fuchsia",
+             target_os = "emscripten",
+             target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOTRECOVERABLE => "State not recoverable",
+ 
+@@ -916,7 +976,8 @@ fn desc(errno: Errno) -> &'static str {
+             solarish,
+             target_os = "haiku",
+             target_os = "hurd",
+-            target_os = "cygwin"
++            target_os = "cygwin",
++            target_os = "sylixos",
+         ))]
+         ENOTSUP => "Operation not supported",
+ 
+@@ -1084,6 +1145,12 @@ fn desc(errno: Errno) -> &'static str {
+ 
+         #[cfg(target_os = "hurd")]
+         EGRATUITOUS => "Gratuitous error",
++
++        #[cfg(target_os = "sylixos")]
++        EWRPROTECT => "Write protected",
++
++        #[cfg(target_os = "sylixos")]
++        EFORMAT => "Format error",
+     }
+ }
+ 
+@@ -3857,3 +3924,282 @@ mod consts {
+         }
+     }
+ }
++
++#[cfg(target_os = "sylixos")]
++mod consts {
++    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
++    #[repr(i32)]
++    #[non_exhaustive]
++    pub enum Errno {
++        UnknownErrno = 0,
++        EPERM = libc::EPERM,
++        ENOENT = libc::ENOENT,
++        ESRCH = libc::ESRCH,
++        EINTR = libc::EINTR,
++        EIO = libc::EIO,
++        ENXIO = libc::ENXIO,
++        E2BIG = libc::E2BIG,
++        ENOEXEC = libc::ENOEXEC,
++        EBADF = libc::EBADF,
++        ECHILD = libc::ECHILD,
++        EAGAIN = libc::EAGAIN,
++        ENOMEM = libc::ENOMEM,
++        EACCES = libc::EACCES,
++        EFAULT = libc::EFAULT,
++        ENOTEMPTY = libc::ENOTEMPTY,
++        EBUSY = libc::EBUSY,
++        EEXIST = libc::EEXIST,
++        EXDEV = libc::EXDEV,
++        ENODEV = libc::ENODEV,
++        ENOTDIR = libc::ENOTDIR,
++        EISDIR = libc::EISDIR,
++        EINVAL = libc::EINVAL,
++        ENFILE = libc::ENFILE,
++        EMFILE = libc::EMFILE,
++        ENOTTY = libc::ENOTTY,
++        ENAMETOOLONG = libc::ENAMETOOLONG,
++        EFBIG = libc::EFBIG,
++        ENOSPC = libc::ENOSPC,
++        ESPIPE = libc::ESPIPE,
++        EROFS = libc::EROFS,
++        EMLINK = libc::EMLINK,
++        EPIPE = libc::EPIPE,
++        EDEADLK = libc::EDEADLK,
++        ENOLCK = libc::ENOLCK,
++        ENOTSUP = libc::ENOTSUP,
++        EMSGSIZE = libc::EMSGSIZE,
++        EDOM = libc::EDOM,
++        ERANGE = libc::ERANGE,
++        EDESTADDRREQ = libc::EDESTADDRREQ,
++        EPROTOTYPE = libc::EPROTOTYPE,
++        ENOPROTOOPT = libc::ENOPROTOOPT,
++        EPROTONOSUPPORT = libc::EPROTONOSUPPORT,
++        ESOCKTNOSUPPORT = libc::ESOCKTNOSUPPORT,
++        EOPNOTSUPP = libc::EOPNOTSUPP,
++        EPFNOSUPPORT = libc::EPFNOSUPPORT,
++        EAFNOSUPPORT = libc::EAFNOSUPPORT,
++        EADDRINUSE = libc::EADDRINUSE,
++        EADDRNOTAVAIL = libc::EADDRNOTAVAIL,
++        ENOTSOCK = libc::ENOTSOCK,
++        ENETUNREACH = libc::ENETUNREACH,
++        ENETRESET = libc::ENETRESET,
++        ECONNABORTED = libc::ECONNABORTED,
++        ECONNRESET = libc::ECONNRESET,
++        ENOBUFS = libc::ENOBUFS,
++        EISCONN = libc::EISCONN,
++        ENOTCONN = libc::ENOTCONN,
++        ESHUTDOWN = libc::ESHUTDOWN,
++        ETOOMANYREFS = libc::ETOOMANYREFS,
++        ETIMEDOUT = libc::ETIMEDOUT,
++        ECONNREFUSED = libc::ECONNREFUSED,
++        ENETDOWN = libc::ENETDOWN,
++        ETXTBSY = libc::ETXTBSY,
++        ELOOP = libc::ELOOP,
++        EHOSTUNREACH = libc::EHOSTUNREACH,
++        ENOTBLK = libc::ENOTBLK,
++        EHOSTDOWN = libc::EHOSTDOWN,
++        EINPROGRESS = libc::EINPROGRESS,
++        EALREADY = libc::EALREADY,
++        ENOSYS = libc::ENOSYS,
++        ECANCELED = libc::ECANCELED,
++        ENOSR = libc::ENOSR,
++        ENOSTR = libc::ENOSTR,
++        EPROTO = libc::EPROTO,
++        EBADMSG = libc::EBADMSG,
++        ENODATA = libc::ENODATA,
++        ETIME = libc::ETIME,
++        ENOMSG = libc::ENOMSG,
++        EWRPROTECT = libc::EWRPROTECT,
++        EFORMAT = libc::EFORMAT,
++        EIDRM = libc::EIDRM,
++        ECHRNG = libc::ECHRNG,
++        EL2NSYNC = libc::EL2NSYNC,
++        EL3HLT = libc::EL3HLT,
++        EL3RST = libc::EL3RST,
++        ELNRNG = libc::ELNRNG,
++        EUNATCH = libc::EUNATCH,
++        ENOCSI = libc::ENOCSI,
++        EL2HLT = libc::EL2HLT,
++        EBADE = libc::EBADE,
++        EBADR = libc::EBADR,
++        EXFULL = libc::EXFULL,
++        ENOANO = libc::ENOANO,
++        EBADRQC = libc::EBADRQC,
++        EBADSLT = libc::EBADSLT,
++        EBFONT = libc::EBFONT,
++        ENONET = libc::ENONET,
++        ENOPKG = libc::ENOPKG,
++        EREMOTE = libc::EREMOTE,
++        ENOLINK = libc::ENOLINK,
++        EADV = libc::EADV,
++        ESRMNT = libc::ESRMNT,
++        ECOMM = libc::ECOMM,
++        EMULTIHOP = libc::EMULTIHOP,
++        EDOTDOT = libc::EDOTDOT,
++        EUCLEAN = libc::EUCLEAN,
++        ENOTUNIQ = libc::ENOTUNIQ,
++        EBADFD = libc::EBADFD,
++        EREMCHG = libc::EREMCHG,
++        ELIBACC = libc::ELIBACC,
++        ELIBBAD = libc::ELIBBAD,
++        ELIBSCN = libc::ELIBSCN,
++        ELIBMAX = libc::ELIBMAX,
++        ELIBEXEC = libc::ELIBEXEC,
++        ERESTART = libc::ERESTART,
++        ESTRPIPE = libc::ESTRPIPE,
++        EUSERS = libc::EUSERS,
++        ESTALE = libc::ESTALE,
++        ENOTNAM = libc::ENOTNAM,
++        ENAVAIL = libc::ENAVAIL,
++        EISNAM = libc::EISNAM,
++        EREMOTEIO = libc::EREMOTEIO,
++        EDQUOT = libc::EDQUOT,
++        ENOMEDIUM = libc::ENOMEDIUM,
++        EMEDIUMTYPE = libc::EMEDIUMTYPE,
++        EILSEQ = libc::EILSEQ,
++        EOWNERDEAD = libc::EOWNERDEAD,
++        ENOTRECOVERABLE = libc::ENOTRECOVERABLE,
++    }
++
++    impl Errno {
++        pub const EWOULDBLOCK: Errno = Errno::EAGAIN;
++        pub const EDEADLOCK: Errno = Errno::EDEADLK;
++        pub const EOVERFLOW: Errno = Errno::E2BIG;
++        pub const EFTYPE: Errno = Errno::EINVAL;
++    }
++
++    pub(crate) const fn from_i32(e: i32) -> Errno {
++        use self::Errno::*;
++
++        match e {
++            libc::EPERM => EPERM,
++            libc::ENOENT => ENOENT,
++            libc::ESRCH => ESRCH,
++            libc::EINTR => EINTR,
++            libc::EIO => EIO,
++            libc::ENXIO => ENXIO,
++            libc::E2BIG => E2BIG,
++            libc::ENOEXEC => ENOEXEC,
++            libc::EBADF => EBADF,
++            libc::ECHILD => ECHILD,
++            libc::EAGAIN => EAGAIN,
++            libc::ENOMEM => ENOMEM,
++            libc::EACCES => EACCES,
++            libc::EFAULT => EFAULT,
++            libc::ENOTEMPTY => ENOTEMPTY,
++            libc::EBUSY => EBUSY,
++            libc::EEXIST => EEXIST,
++            libc::EXDEV => EXDEV,
++            libc::ENODEV => ENODEV,
++            libc::ENOTDIR => ENOTDIR,
++            libc::EISDIR => EISDIR,
++            libc::EINVAL => EINVAL,
++            libc::ENFILE => ENFILE,
++            libc::EMFILE => EMFILE,
++            libc::ENOTTY => ENOTTY,
++            libc::ENAMETOOLONG => ENAMETOOLONG,
++            libc::EFBIG => EFBIG,
++            libc::ENOSPC => ENOSPC,
++            libc::ESPIPE => ESPIPE,
++            libc::EROFS => EROFS,
++            libc::EMLINK => EMLINK,
++            libc::EPIPE => EPIPE,
++            libc::EDEADLK => EDEADLK,
++            libc::ENOLCK => ENOLCK,
++            libc::ENOTSUP => ENOTSUP,
++            libc::EMSGSIZE => EMSGSIZE,
++            libc::EDOM => EDOM,
++            libc::ERANGE => ERANGE,
++            libc::EDESTADDRREQ => EDESTADDRREQ,
++            libc::EPROTOTYPE => EPROTOTYPE,
++            libc::ENOPROTOOPT => ENOPROTOOPT,
++            libc::EPROTONOSUPPORT => EPROTONOSUPPORT,
++            libc::ESOCKTNOSUPPORT => ESOCKTNOSUPPORT,
++            libc::EOPNOTSUPP => EOPNOTSUPP,
++            libc::EPFNOSUPPORT => EPFNOSUPPORT,
++            libc::EAFNOSUPPORT => EAFNOSUPPORT,
++            libc::EADDRINUSE => EADDRINUSE,
++            libc::EADDRNOTAVAIL => EADDRNOTAVAIL,
++            libc::ENOTSOCK => ENOTSOCK,
++            libc::ENETUNREACH => ENETUNREACH,
++            libc::ENETRESET => ENETRESET,
++            libc::ECONNABORTED => ECONNABORTED,
++            libc::ECONNRESET => ECONNRESET,
++            libc::ENOBUFS => ENOBUFS,
++            libc::EISCONN => EISCONN,
++            libc::ENOTCONN => ENOTCONN,
++            libc::ESHUTDOWN => ESHUTDOWN,
++            libc::ETOOMANYREFS => ETOOMANYREFS,
++            libc::ETIMEDOUT => ETIMEDOUT,
++            libc::ECONNREFUSED => ECONNREFUSED,
++            libc::ENETDOWN => ENETDOWN,
++            libc::ETXTBSY => ETXTBSY,
++            libc::ELOOP => ELOOP,
++            libc::EHOSTUNREACH => EHOSTUNREACH,
++            libc::ENOTBLK => ENOTBLK,
++            libc::EHOSTDOWN => EHOSTDOWN,
++            libc::EINPROGRESS => EINPROGRESS,
++            libc::EALREADY => EALREADY,
++            libc::ENOSYS => ENOSYS,
++            libc::ECANCELED => ECANCELED,
++            libc::ENOSR => ENOSR,
++            libc::ENOSTR => ENOSTR,
++            libc::EPROTO => EPROTO,
++            libc::EBADMSG => EBADMSG,
++            libc::ENODATA => ENODATA,
++            libc::ETIME => ETIME,
++            libc::ENOMSG => ENOMSG,
++            libc::EWRPROTECT => EWRPROTECT,
++            libc::EFORMAT => EFORMAT,
++            libc::EIDRM => EIDRM,
++            libc::ECHRNG => ECHRNG,
++            libc::EL2NSYNC => EL2NSYNC,
++            libc::EL3HLT => EL3HLT,
++            libc::EL3RST => EL3RST,
++            libc::ELNRNG => ELNRNG,
++            libc::EUNATCH => EUNATCH,
++            libc::ENOCSI => ENOCSI,
++            libc::EL2HLT => EL2HLT,
++            libc::EBADE => EBADE,
++            libc::EBADR => EBADR,
++            libc::EXFULL => EXFULL,
++            libc::ENOANO => ENOANO,
++            libc::EBADRQC => EBADRQC,
++            libc::EBADSLT => EBADSLT,
++            libc::EBFONT => EBFONT,
++            libc::ENONET => ENONET,
++            libc::ENOPKG => ENOPKG,
++            libc::EREMOTE => EREMOTE,
++            libc::ENOLINK => ENOLINK,
++            libc::EADV => EADV,
++            libc::ESRMNT => ESRMNT,
++            libc::ECOMM => ECOMM,
++            libc::EMULTIHOP => EMULTIHOP,
++            libc::EDOTDOT => EDOTDOT,
++            libc::EUCLEAN => EUCLEAN,
++            libc::ENOTUNIQ => ENOTUNIQ,
++            libc::EBADFD => EBADFD,
++            libc::EREMCHG => EREMCHG,
++            libc::ELIBACC => ELIBACC,
++            libc::ELIBBAD => ELIBBAD,
++            libc::ELIBSCN => ELIBSCN,
++            libc::ELIBMAX => ELIBMAX,
++            libc::ELIBEXEC => ELIBEXEC,
++            libc::ERESTART => ERESTART,
++            libc::ESTRPIPE => ESTRPIPE,
++            libc::EUSERS => EUSERS,
++            libc::ESTALE => ESTALE,
++            libc::ENOTNAM => ENOTNAM,
++            libc::ENAVAIL => ENAVAIL,
++            libc::EISNAM => EISNAM,
++            libc::EREMOTEIO => EREMOTEIO,
++            libc::EDQUOT => EDQUOT,
++            libc::ENOMEDIUM => ENOMEDIUM,
++            libc::EMEDIUMTYPE => EMEDIUMTYPE,
++            libc::EILSEQ => EILSEQ,
++            libc::EOWNERDEAD => EOWNERDEAD,
++            libc::ENOTRECOVERABLE => ENOTRECOVERABLE,
++            _ => UnknownErrno,
++        }
++    }
++}
+diff --git a/src/fcntl.rs b/src/fcntl.rs
+index 13ee191..5147b14 100644
+--- a/src/fcntl.rs
++++ b/src/fcntl.rs
+@@ -73,11 +73,11 @@ pub use self::posix_fadvise::{posix_fadvise, PosixFadviseAdvice};
+ // 1. `AT_FDCWD` is usable for the whole process life, so it is `'static`.
+ // 2. It is not a valid file descriptor, but OS will handle it for us when passed
+ //    to `xxat(2)` calls.
+-#[cfg(not(target_os = "redox"))] // Redox does not have this
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub const AT_FDCWD: std::os::fd::BorrowedFd<'static> =
+     unsafe { std::os::fd::BorrowedFd::borrow_raw(libc::AT_FDCWD) };
+ 
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ #[cfg(any(feature = "fs", feature = "process", feature = "user"))]
+ libc_bitflags! {
+     /// Flags that control how the various *at syscalls behave.
+@@ -270,7 +270,7 @@ pub fn open<P: ?Sized + NixPath>(
+ /// [`openat`](https://pubs.opengroup.org/onlinepubs/9699919799/functions/openat.html)
+ // The conversion is not identical on all operating systems.
+ #[allow(clippy::useless_conversion)]
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn openat<P: ?Sized + NixPath, Fd: std::os::fd::AsFd>(
+     dirfd: Fd,
+     path: &P,
+@@ -421,7 +421,7 @@ cfg_if::cfg_if! {
+ ///
+ /// # See Also
+ /// [`renameat`](https://pubs.opengroup.org/onlinepubs/9699919799/functions/rename.html)
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn renameat<P1: ?Sized + NixPath, P2: ?Sized + NixPath, Fd1: std::os::fd::AsFd, Fd2: std::os::fd::AsFd>(
+     old_dirfd: Fd1,
+     old_path: &P1,
+@@ -517,9 +517,9 @@ unsafe fn readlink_maybe_at<P: ?Sized + NixPath>(
+ ) -> Result<libc::ssize_t> {
+     path.with_nix_path(|cstr| unsafe {
+         match dirfd {
+-            #[cfg(target_os = "redox")]
+-            Some(_) => unreachable!("redox does not have readlinkat(2)"),
+-            #[cfg(not(target_os = "redox"))]
++            #[cfg(any(target_os = "redox", target_os = "sylixos"))]
++            Some(_) => unreachable!("readlinkat(2) is not supported on this platform"),
++            #[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+             Some(dirfd) => libc::readlinkat(
+                 dirfd,
+                 cstr.as_ptr(),
+@@ -572,8 +572,8 @@ unsafe fn inner_readlink<P: ?Sized + NixPath>(
+     // Let's try to ask lstat how many bytes to allocate.
+     let mut try_size = {
+         let reported_size = match dirfd {
+-            #[cfg(target_os = "redox")]
+-            Some(_) => unreachable!("redox does not have readlinkat(2)"),
++            #[cfg(any(target_os = "redox", target_os = "sylixos"))]
++            Some(_) => unreachable!("readlinkat(2) is not supported on this platform"),
+             #[cfg(any(linux_android, target_os = "freebsd", target_os = "hurd"))]
+             Some(dirfd) => {
+                 // SAFETY:
+@@ -598,7 +598,8 @@ unsafe fn inner_readlink<P: ?Sized + NixPath>(
+                 linux_android,
+                 target_os = "redox",
+                 target_os = "freebsd",
+-                target_os = "hurd"
++                target_os = "hurd",
++                target_os = "sylixos"
+             )))]
+             Some(dirfd) => {
+                 // SAFETY:
+@@ -676,7 +677,7 @@ pub fn readlink<P: ?Sized + NixPath>(path: &P) -> Result<OsString> {
+ ///
+ /// # See Also
+ /// * [`readlink`](https://pubs.opengroup.org/onlinepubs/9699919799/functions/readlink.html)
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn readlinkat<Fd: std::os::fd::AsFd,P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+diff --git a/src/features.rs b/src/features.rs
+index b472f80..753e52c 100644
+--- a/src/features.rs
++++ b/src/features.rs
+@@ -117,7 +117,8 @@ mod os {
+     apple_targets,
+     target_os = "fuchsia",
+     target_os = "haiku",
+-    target_os = "solaris"
++    target_os = "solaris",
++    target_os = "sylixos"
+ ))]
+ mod os {
+     /// Check if the OS supports atomic close-on-exec for sockets
+diff --git a/src/lib.rs b/src/lib.rs
+index ec1d260..906b84f 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -134,7 +134,8 @@ feature! {
+ 
+     #[cfg(any(linux_android,
+               bsd,
+-              solarish))]
++              solarish,
++              target_os = "sylixos"))]
+     #[deny(missing_docs)]
+     pub mod ifaddrs;
+     #[cfg(not(target_os = "redox"))]
+@@ -163,7 +164,7 @@ feature! {
+     #![feature = "poll"]
+     pub mod poll;
+ }
+-#[cfg(not(any(target_os = "redox", target_os = "fuchsia")))]
++#[cfg(not(any(target_os = "redox", target_os = "fuchsia", target_os = "sylixos")))]
+ feature! {
+     #![feature = "term"]
+     #[deny(missing_docs)]
+diff --git a/src/net/if_.rs b/src/net/if_.rs
+index cae6e3f..b4a5d73 100644
+--- a/src/net/if_.rs
++++ b/src/net/if_.rs
+@@ -51,7 +51,7 @@ libc_bitflags!(
+         IFF_BROADCAST as IflagsType;
+         /// Internal debugging flag. (see
+         /// [`netdevice(7)`](https://man7.org/linux/man-pages/man7/netdevice.7.html))
+-        #[cfg(not(any(target_os = "haiku", target_os = "cygwin")))]
++        #[cfg(not(any(target_os = "haiku", target_os = "cygwin", target_os = "sylixos")))]
+         IFF_DEBUG as IflagsType;
+         /// Interface is a loopback interface. (see
+         /// [`netdevice(7)`](https://man7.org/linux/man-pages/man7/netdevice.7.html))
+@@ -83,13 +83,15 @@ libc_bitflags!(
+         IFF_RUNNING as IflagsType;
+         /// No arp protocol, L2 destination address not set. (see
+         /// [`netdevice(7)`](https://man7.org/linux/man-pages/man7/netdevice.7.html))
++        #[cfg(not(target_os = "sylixos"))]
+         IFF_NOARP as IflagsType;
+         /// Interface is in promiscuous mode. (see
+         /// [`netdevice(7)`](https://man7.org/linux/man-pages/man7/netdevice.7.html))
++        #[cfg(not(target_os = "sylixos"))]
+         IFF_PROMISC as IflagsType;
+         /// Receive all multicast packets. (see
+         /// [`netdevice(7)`](https://man7.org/linux/man-pages/man7/netdevice.7.html))
+-        #[cfg(not(target_os = "cygwin"))]
++        #[cfg(not(any(target_os = "cygwin", target_os = "sylixos")))]
+         IFF_ALLMULTI as IflagsType;
+         /// Master of a load balancing bundle. (see
+         /// [`netdevice(7)`](https://man7.org/linux/man-pages/man7/netdevice.7.html))
+diff --git a/src/sys/mman.rs b/src/sys/mman.rs
+index 867d207..34485c6 100644
+--- a/src/sys/mman.rs
++++ b/src/sys/mman.rs
+@@ -1,10 +1,10 @@
+ //! Memory management declarations.
+ 
+ use crate::errno::Errno;
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", target_os = "sylixos")))]
+ use crate::NixPath;
+ use crate::Result;
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", target_os = "sylixos")))]
+ #[cfg(feature = "fs")]
+ use crate::{fcntl::OFlag, sys::stat::Mode};
+ use libc::{self, c_int, c_void, off_t, size_t};
+@@ -219,6 +219,7 @@ libc_bitflags! {
+     }
+ }
+ 
++#[cfg(not(target_os = "sylixos"))]
+ libc_enum! {
+     /// Usage information for a range of memory to allow for performance optimizations by the kernel.
+     ///
+@@ -357,7 +358,12 @@ libc_bitflags! {
+     }
+ }
+ 
+-#[cfg(not(any(target_os = "haiku", target_os = "cygwin", target_os = "redox")))]
++#[cfg(not(any(
++    target_os = "haiku",
++    target_os = "cygwin",
++    target_os = "redox",
++    target_os = "sylixos"
++)))]
+ libc_bitflags! {
+     /// Flags for [`mlockall`].
+     pub struct MlockAllFlags: c_int {
+@@ -400,7 +406,12 @@ pub unsafe fn munlock(addr: NonNull<c_void>, length: size_t) -> Result<()> {
+ /// Locked pages never move to the swap area. For more information, see [`mlockall(2)`].
+ ///
+ /// [`mlockall(2)`]: https://man7.org/linux/man-pages/man2/mlockall.2.html
+-#[cfg(not(any(target_os = "haiku", target_os = "cygwin", target_os = "redox")))]
++#[cfg(not(any(
++    target_os = "haiku",
++    target_os = "cygwin",
++    target_os = "redox",
++    target_os = "sylixos"
++)))]
+ pub fn mlockall(flags: MlockAllFlags) -> Result<()> {
+     unsafe { Errno::result(libc::mlockall(flags.bits())) }.map(drop)
+ }
+@@ -410,7 +421,12 @@ pub fn mlockall(flags: MlockAllFlags) -> Result<()> {
+ /// For more information, see [`munlockall(2)`].
+ ///
+ /// [`munlockall(2)`]: https://man7.org/linux/man-pages/man2/munlockall.2.html
+-#[cfg(not(any(target_os = "haiku", target_os = "cygwin", target_os = "redox")))]
++#[cfg(not(any(
++    target_os = "haiku",
++    target_os = "cygwin",
++    target_os = "redox",
++    target_os = "sylixos"
++)))]
+ pub fn munlockall() -> Result<()> {
+     unsafe { Errno::result(libc::munlockall()) }.map(drop)
+ }
+@@ -549,7 +565,8 @@ pub unsafe fn munmap(addr: NonNull<c_void>, len: size_t) -> Result<()> {
+ /// [`MmapAdvise::MADV_FREE`].
+ ///
+ /// [`madvise(2)`]: https://man7.org/linux/man-pages/man2/madvise.2.html
+-#[allow(rustdoc::broken_intra_doc_links)] // For Hurd as `MADV_FREE` is not available on it
++#[cfg(not(target_os = "sylixos"))]
++#[allow(rustdoc::broken_intra_doc_links)]
+ pub unsafe fn madvise(
+     addr: NonNull<c_void>,
+     length: size_t,
+@@ -618,7 +635,7 @@ pub unsafe fn msync(
+     }
+ }
+ 
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", target_os = "sylixos")))]
+ feature! {
+ #![feature = "fs"]
+ /// Creates and opens a new, or opens an existing, POSIX shared memory object.
+@@ -658,7 +675,7 @@ pub fn shm_open<P>(
+ /// For more information, see [`shm_unlink(3)`].
+ ///
+ /// [`shm_unlink(3)`]: https://man7.org/linux/man-pages/man3/shm_unlink.3.html
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", target_os = "sylixos")))]
+ pub fn shm_unlink<P: ?Sized + NixPath>(name: &P) -> Result<()> {
+     let ret =
+         name.with_nix_path(|cstr| unsafe { libc::shm_unlink(cstr.as_ptr()) })?;
+diff --git a/src/sys/resource.rs b/src/sys/resource.rs
+index 449698d..5151a57 100644
+--- a/src/sys/resource.rs
++++ b/src/sys/resource.rs
+@@ -20,7 +20,8 @@ cfg_if! {
+         target_os = "android",
+         target_os = "aix",
+         all(target_os = "linux", not(target_env = "gnu")),
+-        target_os = "cygwin"
++        target_os = "cygwin",
++        target_os = "sylixos"
+     ))]{
+         use libc::rlimit;
+     }
+@@ -51,7 +52,8 @@ libc_enum! {
+             target_os = "android",
+             target_os = "aix",
+             all(target_os = "linux", not(any(target_env = "gnu", target_env = "uclibc"))),
+-            target_os = "cygwin"
++            target_os = "cygwin",
++            target_os = "sylixos"
+         ), repr(i32))]
+     #[non_exhaustive]
+     pub enum Resource {
+diff --git a/src/sys/signal.rs b/src/sys/signal.rs
+index 2b0c779..be5daf5 100644
+--- a/src/sys/signal.rs
++++ b/src/sys/signal.rs
+@@ -105,7 +105,8 @@ libc_enum! {
+         SIGSYS,
+         #[cfg(not(any(linux_android, target_os = "emscripten",
+                       target_os = "fuchsia",
+-                      target_os = "redox", target_os = "haiku")))]
++                      target_os = "redox", target_os = "haiku",
++                      target_os = "sylixos")))]
+         /// Emulator trap
+         SIGEMT,
+         #[cfg(not(any(linux_android, target_os = "emscripten",
+@@ -180,7 +181,8 @@ impl FromStr for Signal {
+                 target_os = "emscripten",
+                 target_os = "fuchsia",
+                 target_os = "redox",
+-                target_os = "haiku"
++                target_os = "haiku",
++                target_os = "sylixos"
+             )))]
+             "SIGEMT" => Signal::SIGEMT,
+             #[cfg(not(any(
+@@ -266,7 +268,8 @@ impl Signal {
+                 target_os = "emscripten",
+                 target_os = "fuchsia",
+                 target_os = "redox",
+-                target_os = "haiku"
++                target_os = "haiku",
++                target_os = "sylixos"
+             )))]
+             Signal::SIGEMT => "SIGEMT",
+             #[cfg(not(any(
+@@ -369,6 +372,14 @@ const SIGNALS: [Signal; 30] = [
+     SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGURG, SIGXCPU, SIGXFSZ, SIGVTALRM,
+     SIGPROF, SIGWINCH, SIGIO, SIGSYS, SIGEMT,
+ ];
++#[cfg(target_os = "sylixos")]
++#[cfg(feature = "signal")]
++const SIGNALS: [Signal; 30] = [
++    SIGHUP, SIGINT, SIGQUIT, SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE, SIGKILL,
++    SIGUSR1, SIGSEGV, SIGUSR2, SIGPIPE, SIGALRM, SIGTERM, SIGCHLD, SIGCONT,
++    SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU, SIGURG, SIGXCPU, SIGXFSZ, SIGVTALRM,
++    SIGPROF, SIGWINCH, SIGIO, SIGSYS, SIGINFO,
++];
+ #[cfg(not(any(
+     linux_android,
+     target_os = "fuchsia",
+@@ -377,7 +388,8 @@ const SIGNALS: [Signal; 30] = [
+     target_os = "redox",
+     target_os = "haiku",
+     target_os = "solaris",
+-    target_os = "cygwin"
++    target_os = "cygwin",
++    target_os = "sylixos"
+ )))]
+ #[cfg(feature = "signal")]
+ const SIGNALS: [Signal; 31] = [
+@@ -1059,7 +1071,7 @@ pub fn kill<T: Into<Option<Signal>>>(pid: Pid, signal: T) -> Result<()> {
+ ///              checking and won't send any signal.
+ ///
+ /// See Also [killpg(3)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/killpg.html).
+-#[cfg(not(target_os = "fuchsia"))]
++#[cfg(not(any(target_os = "fuchsia", target_os = "sylixos")))]
+ pub fn killpg<T: Into<Option<Signal>>>(pgrp: Pid, signal: T) -> Result<()> {
+     let res = unsafe { libc::killpg(pgrp.into(),
+                                   match signal.into() {
+diff --git a/src/sys/socket/addr.rs b/src/sys/socket/addr.rs
+index 09be1d6..a1cd66b 100644
+--- a/src/sys/socket/addr.rs
++++ b/src/sys/socket/addr.rs
+@@ -5,6 +5,7 @@
+     target_os = "haiku",
+     target_os = "fuchsia",
+     target_os = "aix",
++    target_os = "sylixos",
+ ))]
+ #[cfg(feature = "net")]
+ pub use self::datalink::LinkAddr;
+@@ -78,10 +79,15 @@ pub enum AddressFamily {
+     #[cfg(linux_android)]
+     Ax25 = libc::AF_AX25,
+     /// IPX - Novell protocols
+-    #[cfg(not(any(target_os = "aix", target_os = "redox", target_os = "cygwin")))]
++    #[cfg(not(any(
++        target_os = "aix",
++        target_os = "redox",
++        target_os = "cygwin",
++        target_os = "sylixos"
++    )))]
+     Ipx = libc::AF_IPX,
+     /// AppleTalk
+-    #[cfg(not(target_os = "redox"))]
++    #[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+     AppleTalk = libc::AF_APPLETALK,
+     /// AX.25 packet layer protocol.
+     /// (see [netrom(4)](https://www.unix.com/man-page/linux/4/netrom/))
+@@ -105,7 +111,7 @@ pub enum AddressFamily {
+     #[cfg(linux_android)]
+     Rose = libc::AF_ROSE,
+     /// DECet protocol sockets.
+-    #[cfg(not(any(target_os = "haiku", target_os = "redox")))]
++    #[cfg(not(any(target_os = "haiku", target_os = "redox", target_os = "sylixos")))]
+     Decnet = libc::AF_DECnet,
+     /// Reserved for "802.2LLC project"; never used.
+     #[cfg(linux_android)]
+@@ -130,7 +136,7 @@ pub enum AddressFamily {
+     #[cfg(linux_android)]
+     Rds = libc::AF_RDS,
+     /// IBM SNA
+-    #[cfg(not(any(target_os = "haiku", target_os = "redox")))]
++    #[cfg(not(any(target_os = "haiku", target_os = "redox", target_os = "sylixos")))]
+     Sna = libc::AF_SNA,
+     /// Socket interface over IrDA
+     #[cfg(linux_android)]
+@@ -182,6 +188,7 @@ pub enum AddressFamily {
+         target_os = "hurd",
+         target_os = "redox",
+         target_os = "cygwin",
++        target_os = "sylixos",
+     )))]
+     Isdn = libc::AF_ISDN,
+     /// Nokia cellular modem IPC/RPC interface
+@@ -234,7 +241,7 @@ pub enum AddressFamily {
+     #[cfg(bsd)]
+     Hylink = libc::AF_HYLINK,
+     /// Link layer interface
+-    #[cfg(any(bsd, solarish))]
++    #[cfg(any(bsd, solarish, target_os = "sylixos"))]
+     Link = libc::AF_LINK,
+     /// connection-oriented IP, aka ST II
+     #[cfg(bsd)]
+@@ -269,7 +276,7 @@ impl AddressFamily {
+             libc::PF_ROUTE => Some(AddressFamily::Route),
+             #[cfg(linux_android)]
+             libc::AF_PACKET => Some(AddressFamily::Packet),
+-            #[cfg(any(bsd, solarish))]
++            #[cfg(any(bsd, solarish, target_os = "sylixos"))]
+             libc::AF_LINK => Some(AddressFamily::Link),
+             #[cfg(any(linux_android, apple_targets))]
+             libc::AF_VSOCK => Some(AddressFamily::Vsock),
+@@ -287,7 +294,7 @@ pub struct UnixAddr {
+     /// The length of the valid part of `sun`, including the sun_family field
+     /// but excluding any trailing nul.
+     // On the BSDs, this field is built into sun
+-    #[cfg(not(any(bsd, target_os = "haiku", target_os = "hurd")))]
++    #[cfg(not(any(bsd, target_os = "haiku", target_os = "hurd", target_os = "sylixos")))]
+     sun_len: u8,
+ }
+ 
+@@ -365,7 +372,7 @@ impl UnixAddr {
+             .try_into()
+             .unwrap();
+ 
+-            #[cfg(any(bsd, target_os = "haiku", target_os = "hurd"))]
++            #[cfg(any(bsd, target_os = "haiku", target_os = "hurd", target_os = "sylixos"))]
+             {
+                 ret.sun_len = sun_len;
+             }
+@@ -705,7 +712,7 @@ pub trait SockaddrLike: private::SockaddrLikePriv {
+     }
+ 
+     cfg_if! {
+-        if #[cfg(bsd)] {
++        if #[cfg(any(bsd, target_os = "sylixos"))] {
+             /// Return the length of valid data in the sockaddr structure.
+             ///
+             /// For fixed-size sockaddrs, this should be the size of the
+@@ -828,7 +835,8 @@ impl SockaddrIn {
+                 bsd,
+                 target_os = "aix",
+                 target_os = "haiku",
+-                target_os = "hurd"
++                target_os = "hurd",
++                target_os = "sylixos"
+             ))]
+             sin_len: Self::size() as u8,
+             sin_family: AddressFamily::Inet as sa_family_t,
+@@ -902,7 +910,8 @@ impl From<net::SocketAddrV4> for SockaddrIn {
+                 bsd,
+                 target_os = "haiku",
+                 target_os = "hermit",
+-                target_os = "hurd"
++                target_os = "hurd",
++                target_os = "sylixos"
+             ))]
+             sin_len: mem::size_of::<libc::sockaddr_in>() as u8,
+             sin_family: AddressFamily::Inet as sa_family_t,
+@@ -1061,7 +1070,8 @@ impl From<net::SocketAddrV6> for SockaddrIn6 {
+                 bsd,
+                 target_os = "haiku",
+                 target_os = "hermit",
+-                target_os = "hurd"
++                target_os = "hurd",
++                target_os = "sylixos"
+             ))]
+             sin6_len: mem::size_of::<libc::sockaddr_in6>() as u8,
+             sin6_family: AddressFamily::Inet6 as sa_family_t,
+@@ -1202,7 +1212,7 @@ impl SockaddrLike for SockaddrStorage {
+                 libc::AF_INET6 => unsafe {
+                     SockaddrIn6::from_raw(addr, l).map(|sin6| Self { sin6 })
+                 },
+-                #[cfg(any(bsd, solarish, target_os = "haiku"))]
++                #[cfg(any(bsd, solarish, target_os = "haiku", target_os = "sylixos"))]
+                 #[cfg(feature = "net")]
+                 libc::AF_LINK => unsafe {
+                     LinkAddr::from_raw(addr, l).map(|dl| Self { dl })
+@@ -1355,7 +1365,7 @@ impl SockaddrStorage {
+     as_link_addr, as_link_addr_mut, LinkAddr,
+     AddressFamily::Packet, libc::sockaddr_ll, dl}
+ 
+-    #[cfg(any(bsd, solarish))]
++    #[cfg(any(bsd, solarish, target_os = "sylixos"))]
+     #[cfg(feature = "net")]
+     accessors! {
+     as_link_addr, as_link_addr_mut, LinkAddr,
+@@ -1405,7 +1415,7 @@ impl fmt::Display for SockaddrStorage {
+                 libc::AF_INET => self.sin.fmt(f),
+                 #[cfg(feature = "net")]
+                 libc::AF_INET6 => self.sin6.fmt(f),
+-                #[cfg(any(bsd, solarish))]
++                #[cfg(any(bsd, solarish, target_os = "sylixos"))]
+                 #[cfg(feature = "net")]
+                 libc::AF_LINK => self.dl.fmt(f),
+                 #[cfg(linux_android)]
+@@ -1467,7 +1477,7 @@ impl Hash for SockaddrStorage {
+                 libc::AF_INET => self.sin.hash(s),
+                 #[cfg(feature = "net")]
+                 libc::AF_INET6 => self.sin6.hash(s),
+-                #[cfg(any(bsd, solarish))]
++                #[cfg(any(bsd, solarish, target_os = "sylixos"))]
+                 #[cfg(feature = "net")]
+                 libc::AF_LINK => self.dl.hash(s),
+                 #[cfg(linux_android)]
+@@ -1497,7 +1507,7 @@ impl PartialEq for SockaddrStorage {
+                 (libc::AF_INET, libc::AF_INET) => self.sin == other.sin,
+                 #[cfg(feature = "net")]
+                 (libc::AF_INET6, libc::AF_INET6) => self.sin6 == other.sin6,
+-                #[cfg(any(bsd, solarish))]
++                #[cfg(any(bsd, solarish, target_os = "sylixos"))]
+                 #[cfg(feature = "net")]
+                 (libc::AF_LINK, libc::AF_LINK) => self.dl == other.dl,
+                 #[cfg(linux_android)]
+@@ -1927,7 +1937,13 @@ mod datalink {
+     }
+ }
+ 
+-#[cfg(any(bsd, solarish, target_os = "haiku", target_os = "aix"))]
++#[cfg(any(
++    bsd,
++    solarish,
++    target_os = "haiku",
++    target_os = "aix",
++    target_os = "sylixos"
++))]
+ mod datalink {
+     feature! {
+     #![feature = "net"]
+@@ -2310,7 +2326,7 @@ mod tests {
+ 
+         #[test]
+         fn size() {
+-            #[cfg(any(bsd, target_os = "aix", solarish, target_os = "haiku"))]
++            #[cfg(any(bsd, target_os = "aix", solarish, target_os = "haiku", target_os = "sylixos"))]
+             let l = mem::size_of::<libc::sockaddr_dl>();
+             #[cfg(any(linux_android, target_os = "fuchsia"))]
+             let l = mem::size_of::<libc::sockaddr_ll>();
+diff --git a/src/sys/socket/mod.rs b/src/sys/socket/mod.rs
+index 1b38646..c9aec5a 100644
+--- a/src/sys/socket/mod.rs
++++ b/src/sys/socket/mod.rs
+@@ -100,7 +100,7 @@ pub enum SockType {
+     Raw = libc::SOCK_RAW,
+     /// Provides a reliable datagram layer that does not
+     /// guarantee ordering.
+-    #[cfg(not(any(target_os = "haiku", target_os = "redox")))]
++    #[cfg(not(any(target_os = "haiku", target_os = "redox", target_os = "sylixos")))]
+     Rdm = libc::SOCK_RDM,
+ }
+ // The TryFrom impl could've been derived using libc_enum!.  But for
+@@ -116,7 +116,7 @@ impl TryFrom<i32> for SockType {
+             libc::SOCK_SEQPACKET => Ok(Self::SeqPacket),
+             #[cfg(not(target_os = "redox"))]
+             libc::SOCK_RAW => Ok(Self::Raw),
+-            #[cfg(not(any(target_os = "haiku", target_os = "redox")))]
++            #[cfg(not(any(target_os = "haiku", target_os = "redox", target_os = "sylixos")))]
+             libc::SOCK_RDM => Ok(Self::Rdm),
+             _ => Err(Errno::EINVAL),
+         }
+@@ -134,6 +134,7 @@ pub enum SockProtocol {
+     /// UDP protocol ([ip(7)](https://man7.org/linux/man-pages/man7/ip.7.html))
+     Udp = libc::IPPROTO_UDP,
+     /// Raw sockets ([raw(7)](https://man7.org/linux/man-pages/man7/raw.7.html))
++    #[cfg(not(target_os = "sylixos"))]
+     Raw = libc::IPPROTO_RAW,
+     /// Allows applications to configure and control a KEXT
+     /// ([ref](https://developer.apple.com/library/content/documentation/Darwin/Conceptual/NKEConceptual/control/control.html))
+@@ -295,13 +296,15 @@ libc_bitflags! {
+         #[cfg(any(linux_android,
+                   freebsdlike,
+                   netbsdlike,
+-                  solarish))]
++                  solarish,
++                  target_os = "sylixos"))]
+         SOCK_NONBLOCK;
+         /// Set close-on-exec on the new descriptor
+         #[cfg(any(linux_android,
+                   freebsdlike,
+                   netbsdlike,
+-                  solarish))]
++                  solarish,
++                  target_os = "sylixos"))]
+         SOCK_CLOEXEC;
+         /// Return `EPIPE` instead of raising `SIGPIPE`
+         #[cfg(target_os = "netbsd")]
+@@ -1025,7 +1028,12 @@ impl ControlMessageOwned {
+                 let cred: libc::cmsgcred = unsafe { ptr::read_unaligned(p as *const _) };
+                 ControlMessageOwned::ScmCreds(cred.into())
+             }
+-            #[cfg(not(any(target_os = "aix", target_os = "haiku", target_os = "cygwin")))]
++            #[cfg(not(any(
++                target_os = "aix",
++                target_os = "haiku",
++                target_os = "cygwin",
++                target_os = "sylixos"
++            )))]
+             (libc::SOL_SOCKET, libc::SCM_TIMESTAMP) => {
+                 let tv: libc::timeval = unsafe { ptr::read_unaligned(p as *const _) };
+                 ControlMessageOwned::ScmTimestamp(TimeVal::from(tv))
+@@ -2359,6 +2367,7 @@ pub fn accept(sockfd: RawFd) -> Result<RawFd> {
+     target_os = "fuchsia",
+     solarish,
+     target_os = "linux",
++    target_os = "sylixos",
+ ))]
+ pub fn accept4(sockfd: RawFd, flags: SockFlag) -> Result<RawFd> {
+     let res = unsafe {
+diff --git a/src/sys/socket/sockopt.rs b/src/sys/socket/sockopt.rs
+index a821f5c..b22efb5 100644
+--- a/src/sys/socket/sockopt.rs
++++ b/src/sys/socket/sockopt.rs
+@@ -729,7 +729,7 @@ cfg_if! {
+         sockopt_impl!(
+             /// The maximum segment size for outgoing TCP packets.
+             TcpMaxSeg, Both, libc::IPPROTO_TCP, libc::TCP_MAXSEG, u32);
+-    } else if #[cfg(not(target_os = "redox"))] {
++    } else if #[cfg(not(any(target_os = "redox", target_os = "sylixos")))] {
+         sockopt_impl!(
+             /// The maximum segment size for outgoing TCP packets.
+             TcpMaxSeg, GetOnly, libc::IPPROTO_TCP, libc::TCP_MAXSEG, u32);
+diff --git a/src/sys/stat.rs b/src/sys/stat.rs
+index 0116130..f114d99 100644
+--- a/src/sys/stat.rs
++++ b/src/sys/stat.rs
+@@ -5,9 +5,11 @@ pub use libc::c_ulong;
+ pub use libc::stat as FileStat;
+ pub use libc::{dev_t, mode_t};
+ 
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ use crate::fcntl::AtFlags;
+-use crate::sys::time::{TimeSpec, TimeVal};
++#[cfg(not(target_os = "sylixos"))]
++use crate::sys::time::TimeSpec;
++use crate::sys::time::TimeVal;
+ use crate::{errno::Errno, NixPath, Result};
+ use std::mem;
+ 
+@@ -166,7 +168,12 @@ pub fn mknod<P: ?Sized + NixPath>(
+ }
+ 
+ /// Create a special or ordinary file, relative to a given directory.
+-#[cfg(not(any(apple_targets, target_os = "redox", target_os = "haiku")))]
++#[cfg(not(any(
++    apple_targets,
++    target_os = "redox",
++    target_os = "haiku",
++    target_os = "sylixos"
++)))]
+ pub fn mknodat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+@@ -244,7 +251,7 @@ pub fn fstat<Fd: std::os::fd::AsFd>(fd: Fd) -> Result<FileStat> {
+     Ok(unsafe { dst.assume_init() })
+ }
+ 
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn fstatat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     pathname: &P,
+@@ -304,7 +311,7 @@ pub enum FchmodatFlags {
+ /// # References
+ ///
+ /// [fchmodat(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/fchmodat.html).
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn fchmodat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+@@ -391,6 +398,7 @@ pub fn lutimes<P: ?Sized + NixPath>(
+ ///
+ /// [futimens(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/futimens.html).
+ #[inline]
++#[cfg(not(target_os = "sylixos"))]
+ pub fn futimens<Fd: std::os::fd::AsFd>(
+     fd: Fd,
+     atime: &TimeSpec,
+@@ -431,7 +439,7 @@ pub enum UtimensatFlags {
+ /// # References
+ ///
+ /// [utimensat(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/utimens.html).
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn utimensat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+@@ -466,7 +474,7 @@ pub fn utimensat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+ /// then `dirfd` is ignored.
+ ///
+ /// [link]: crate::fcntl::AT_FDCWD
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn mkdirat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+diff --git a/src/sys/termios.rs b/src/sys/termios.rs
+index b2415c0..6099a94 100644
+--- a/src/sys/termios.rs
++++ b/src/sys/termios.rs
+@@ -676,7 +676,13 @@ libc_bitflags! {
+         #[cfg(bsd)]
+         ALTWERASE;
+         IEXTEN;
+-        #[cfg(not(any(target_os = "redox", target_os = "haiku", target_os = "aix", target_os = "cygwin")))]
++        #[cfg(not(any(
++            target_os = "redox",
++            target_os = "haiku",
++            target_os = "aix",
++            target_os = "cygwin",
++            target_os = "sylixos"
++        )))]
+         EXTPROC;
+         TOSTOP;
+         #[cfg(not(target_os = "redox"))]
+@@ -794,7 +800,7 @@ cfg_if! {
+         ///
+         /// `cfsetspeed()` sets the input and output baud rate in the given `Termios` structure. Note that
+         /// this is part of the 4.4BSD standard and not part of POSIX.
+-        #[cfg(not(target_os = "haiku"))]
++        #[cfg(not(any(target_os = "haiku", target_os = "sylixos")))]
+         pub fn cfsetspeed(termios: &mut Termios, baud: BaudRate) -> Result<()> {
+             let inner_termios = unsafe { termios.get_libc_termios_mut() };
+             let res = unsafe { libc::cfsetspeed(inner_termios, baud as libc::speed_t) };
+diff --git a/src/sys/time.rs b/src/sys/time.rs
+index 7e89c72..19f225c 100644
+--- a/src/sys/time.rs
++++ b/src/sys/time.rs
+@@ -338,13 +338,10 @@ impl TimeValLike for TimeSpec {
+ 
+ impl TimeSpec {
+     /// Leave the timestamp unchanged.
+-    #[cfg(not(target_os = "redox"))]
+-    // At the time of writing this PR, redox does not support this feature
++    #[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+     pub const UTIME_OMIT: TimeSpec =
+         TimeSpec::new(0, libc::UTIME_OMIT as timespec_tv_nsec_t);
+-    /// Update the timestamp to `Now`
+-    // At the time of writing this PR, redox does not support this feature
+-    #[cfg(not(target_os = "redox"))]
++    #[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+     pub const UTIME_NOW: TimeSpec =
+         TimeSpec::new(0, libc::UTIME_NOW as timespec_tv_nsec_t);
+ 
+diff --git a/src/sys/uio.rs b/src/sys/uio.rs
+index f47083c..c823614 100644
+--- a/src/sys/uio.rs
++++ b/src/sys/uio.rs
+@@ -53,7 +53,13 @@ pub fn readv<Fd: AsFd>(fd: Fd, iov: &mut [IoSliceMut<'_>]) -> Result<usize> {
+ /// or an error occurs. The file offset is not changed.
+ ///
+ /// See also: [`writev`](fn.writev.html) and [`pwrite`](fn.pwrite.html)
+-#[cfg(not(any(target_os = "redox", target_os = "haiku", target_os = "solaris", target_os = "cygwin")))]
++#[cfg(not(any(
++    target_os = "redox",
++    target_os = "haiku",
++    target_os = "solaris",
++    target_os = "cygwin",
++    target_os = "sylixos"
++)))]
+ pub fn pwritev<Fd: AsFd>(
+     fd: Fd,
+     iov: &[IoSlice<'_>],
+@@ -82,7 +88,13 @@ pub fn pwritev<Fd: AsFd>(
+ /// changed.
+ ///
+ /// See also: [`readv`](fn.readv.html) and [`pread`](fn.pread.html)
+-#[cfg(not(any(target_os = "redox", target_os = "haiku", target_os = "solaris", target_os = "cygwin")))]
++#[cfg(not(any(
++    target_os = "redox",
++    target_os = "haiku",
++    target_os = "solaris",
++    target_os = "cygwin",
++    target_os = "sylixos"
++)))]
+ // Clippy doesn't know that we need to pass iov mutably only because the
+ // mutation happens after converting iov to a pointer
+ #[allow(clippy::needless_pass_by_ref_mut)]
+diff --git a/src/syslog.rs b/src/syslog.rs
+index 7894978..3946074 100644
+--- a/src/syslog.rs
++++ b/src/syslog.rs
+@@ -215,7 +215,12 @@ libc_bitflags! {
+         /// which file descriptors are allocated.
+         LOG_NDELAY;
+         /// Write the message to standard error output as well to the system log.
+-        #[cfg(not(any(solarish, target_os = "redox", target_os = "cygwin")))]
++        #[cfg(not(any(
++            solarish,
++            target_os = "redox",
++            target_os = "cygwin",
++            target_os = "sylixos"
++        )))]
+         LOG_PERROR;
+     }
+ }
+diff --git a/src/unistd.rs b/src/unistd.rs
+index 8995fbe..eb6cd33 100644
+--- a/src/unistd.rs
++++ b/src/unistd.rs
+@@ -2,7 +2,7 @@
+ 
+ use crate::errno::Errno;
+ 
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ #[cfg(feature = "fs")]
+ use crate::fcntl::AtFlags;
+ 
+@@ -17,6 +17,7 @@ use crate::fcntl::AtFlags;
+     target_os = "hurd",
+     target_os = "redox",
+     target_os = "cygwin",
++    target_os = "sylixos",
+ ))]
+ use crate::fcntl::OFlag;
+ #[cfg(all(feature = "fs", bsd))]
+@@ -341,7 +342,7 @@ pub fn setsid() -> Result<Pid> {
+ /// Obtain the process group ID of the process that is the session leader of the process specified
+ /// by pid. If pid is zero, it specifies the calling process.
+ #[inline]
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn getsid(pid: Option<Pid>) -> Result<Pid> {
+     let res = unsafe { libc::getsid(pid.unwrap_or(Pid(0)).into()) };
+     Errno::result(res).map(Pid)
+@@ -356,6 +357,7 @@ feature! {
+ /// Get the group process id (GPID) of the foreground process group on the
+ /// terminal associated to file descriptor (FD).
+ #[inline]
++#[cfg(not(target_os = "sylixos"))]
+ pub fn tcgetpgrp<F: std::os::fd::AsFd>(fd: F) -> Result<Pid> {
+     use std::os::fd::AsRawFd;
+ 
+@@ -368,6 +370,7 @@ pub fn tcgetpgrp<F: std::os::fd::AsFd>(fd: F) -> Result<Pid> {
+ /// Get the group process id (PGID) to the foreground process group on the
+ /// terminal associated to file descriptor (FD).
+ #[inline]
++#[cfg(not(target_os = "sylixos"))]
+ pub fn tcsetpgrp<F: std::os::fd::AsFd>(fd: F, pgrp: Pid) -> Result<()> {
+     use std::os::fd::AsRawFd;
+ 
+@@ -837,7 +840,8 @@ pub fn mkfifo<P: ?Sized + NixPath>(path: &P, mode: crate::sys::stat::Mode) -> Re
+     apple_targets,
+     target_os = "haiku",
+     target_os = "android",
+-    target_os = "redox"
++    target_os = "redox",
++    target_os = "sylixos"
+ )))]
+ pub fn mkfifoat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+@@ -871,7 +875,7 @@ pub fn mkfifoat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+ /// # References
+ ///
+ /// [POSIX](https://pubs.opengroup.org/onlinepubs/9699919799/functions/symlinkat.html)
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn symlinkat<Fd: std::os::fd::AsFd, P1: ?Sized + NixPath, P2: ?Sized + NixPath>(
+     path1: &P1,
+     dirfd: Fd,
+@@ -1022,10 +1026,10 @@ pub fn fchown<Fd: std::os::fd::AsFd>(fd: Fd, owner: Option<Uid>, group: Option<G
+ 
+ // Just a wrapper around `AtFlags` so that we can help our users migrate.
+ #[allow(missing_docs)]
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub type FchownatFlags = AtFlags;
+ #[allow(missing_docs)]
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ impl FchownatFlags {
+     #[deprecated(since = "0.28.0", note = "The variant is deprecated, please use `AtFlags` instead")]
+     #[allow(non_upper_case_globals)]
+@@ -1052,7 +1056,7 @@ impl FchownatFlags {
+ /// # References
+ ///
+ /// [fchownat(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/fchownat.html).
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn fchownat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+@@ -1496,6 +1500,7 @@ feature! {
+     target_os = "redox",
+     netbsdlike,
+     target_os = "cygwin",
++    target_os = "sylixos",
+ ))]
+ pub fn pipe2(flags: OFlag) -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+     let mut fds = mem::MaybeUninit::<[std::os::fd::OwnedFd; 2]>::uninit();
+@@ -1550,10 +1555,10 @@ pub fn isatty<Fd: std::os::fd::AsFd>(fd: Fd) -> Result<bool> {
+ }
+ 
+ #[allow(missing_docs)]
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub type LinkatFlags = AtFlags;
+ #[allow(missing_docs)]
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ impl LinkatFlags {
+     #[deprecated(since = "0.28.0", note = "The variant is deprecated, please use `AtFlags` instead")]
+     #[allow(non_upper_case_globals)]
+@@ -1578,7 +1583,7 @@ impl LinkatFlags {
+ ///
+ /// # References
+ /// See also [linkat(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/linkat.html)
+-#[cfg(not(target_os = "redox"))] // Redox does not have this yet
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn linkat<Fd1: std::os::fd::AsFd, Fd2: std::os::fd::AsFd, P1: ?Sized + NixPath, P2: ?Sized + NixPath>(
+     olddirfd: Fd1,
+     oldpath: &P1,
+@@ -1632,7 +1637,7 @@ pub enum UnlinkatFlags {
+ ///
+ /// # References
+ /// See also [unlinkat(2)](https://pubs.opengroup.org/onlinepubs/9699919799/functions/unlinkat.html)
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn unlinkat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+@@ -1946,7 +1951,8 @@ pub fn setgroups(groups: &[Gid]) -> Result<()> {
+         if #[cfg(any(bsd,
+                      solarish,
+                      target_os = "aix",
+-                     target_os = "cygwin"))] {
++                     target_os = "cygwin",
++                     target_os = "sylixos"))] {
+             type setgroups_ngroups_t = c_int;
+         } else {
+             type setgroups_ngroups_t = size_t;
+@@ -1991,6 +1997,7 @@ pub fn setgroups(groups: &[Gid]) -> Result<()> {
+     apple_targets,
+     target_os = "redox",
+     target_os = "emscripten",
++    target_os = "sylixos",
+ )))]
+ pub fn getgrouplist(user: &CStr, group: Gid) -> Result<Vec<Gid>> {
+     let ngroups_max = match sysconf(SysconfVar::NGROUPS_MAX) {
+@@ -2076,6 +2083,7 @@ pub fn getgrouplist(user: &CStr, group: Gid) -> Result<Vec<Gid>> {
+     target_os = "redox",
+     target_os = "haiku",
+     target_os = "emscripten",
++    target_os = "sylixos",
+ )))]
+ pub fn initgroups(user: &CStr, group: Gid) -> Result<()> {
+     cfg_if! {
+@@ -2209,7 +2217,12 @@ feature! {
+ #![feature = "acct"]
+ 
+ /// Process accounting
+-#[cfg(not(any(target_os = "redox", target_os = "haiku", target_os = "cygwin")))]
++#[cfg(not(any(
++    target_os = "redox",
++    target_os = "haiku",
++    target_os = "cygwin",
++    target_os = "sylixos"
++)))]
+ pub mod acct {
+     use crate::errno::Errno;
+     use crate::{NixPath, Result};
+@@ -3425,7 +3438,7 @@ pub fn access<P: ?Sized + NixPath>(path: &P, amode: AccessFlags) -> Result<()> {
+ ///
+ /// [faccessat(2)](http://pubs.opengroup.org/onlinepubs/9699919799/functions/faccessat.html)
+ // redox: does not appear to support the *at family of syscalls.
+-#[cfg(not(target_os = "redox"))]
++#[cfg(not(any(target_os = "redox", target_os = "sylixos")))]
+ pub fn faccessat<Fd: std::os::fd::AsFd, P: ?Sized + NixPath>(
+     dirfd: Fd,
+     path: &P,
+@@ -3501,6 +3514,7 @@ pub struct User {
+         target_os = "hurd",
+         target_os = "emscripten",
+         target_os = "cygwin",
++        target_os = "sylixos",
+     )))]
+     pub class: CString,
+     /// Last password change
+@@ -3513,6 +3527,7 @@ pub struct User {
+         target_os = "hurd",
+         target_os = "emscripten",
+         target_os = "cygwin",
++        target_os = "sylixos",
+     )))]
+     pub change: libc::time_t,
+     /// Expiration time of account
+@@ -3525,6 +3540,7 @@ pub struct User {
+         target_os = "hurd",
+         target_os = "emscripten",
+         target_os = "cygwin",
++        target_os = "sylixos",
+     )))]
+     pub expire: libc::time_t,
+ }
+@@ -3580,6 +3596,7 @@ impl From<&libc::passwd> for User {
+                     target_os = "hurd",
+                     target_os = "emscripten",
+                     target_os = "cygwin",
++                    target_os = "sylixos",
+                 )))]
+                 class: CString::new(CStr::from_ptr(pw.pw_class).to_bytes())
+                     .unwrap(),
+@@ -3592,6 +3609,7 @@ impl From<&libc::passwd> for User {
+                     target_os = "hurd",
+                     target_os = "emscripten",
+                     target_os = "cygwin",
++                    target_os = "sylixos",
+                 )))]
+                 change: pw.pw_change,
+                 #[cfg(not(any(
+@@ -3603,6 +3621,7 @@ impl From<&libc::passwd> for User {
+                     target_os = "hurd",
+                     target_os = "emscripten",
+                     target_os = "cygwin",
++                    target_os = "sylixos",
+                 )))]
+                 expire: pw.pw_expire,
+             }
+@@ -3646,6 +3665,7 @@ impl From<User> for libc::passwd {
+                 target_os = "hurd",
+                 target_os = "emscripten",
+                 target_os = "cygwin",
++                target_os = "sylixos",
+             )))]
+             pw_class: u.class.into_raw(),
+             #[cfg(not(any(
+@@ -3657,6 +3677,7 @@ impl From<User> for libc::passwd {
+                 target_os = "hurd",
+                 target_os = "emscripten",
+                 target_os = "cygwin",
++                target_os = "sylixos",
+             )))]
+             pw_change: u.change,
+             #[cfg(not(any(
+@@ -3668,11 +3689,12 @@ impl From<User> for libc::passwd {
+                 target_os = "hurd",
+                 target_os = "emscripten",
+                 target_os = "cygwin",
++                target_os = "sylixos",
+             )))]
+             pw_expire: u.expire,
+             #[cfg(solarish)]
+             pw_age: CString::new("").unwrap().into_raw(),
+-            #[cfg(any(solarish, target_os = "cygwin"))]
++            #[cfg(any(solarish, target_os = "cygwin", target_os = "sylixos"))]
+             pw_comment: CString::new("").unwrap().into_raw(),
+             #[cfg(freebsdlike)]
+             pw_fields: 0,
