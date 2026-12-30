@@ -292,13 +292,27 @@ def resolve_cc(explicit_cc, toolchain_bin, arch=None):
 
 
 def detect_default_rust_bin(repo_root, tool_name):
-    candidates = [
-        os.path.join(repo_root, "dist", "sylixos-rust-toolchain-aarch64", "bin", tool_name),
-        os.path.join(repo_root, "rust", "build", "host", "stage1", "bin", tool_name),
-    ]
-    for path in candidates:
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
+    dist_cand = os.path.join(repo_root, "dist", "sylixos-rust-toolchain", "bin", tool_name)
+    if os.path.isfile(dist_cand) and os.access(dist_cand, os.X_OK):
+        return dist_cand
+    rustup = shutil.which("rustup")
+    if rustup:
+        try:
+            res = subprocess.run(
+                [rustup, "which", "--toolchain", "sylixos", tool_name],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if res.returncode == 0:
+                cand = res.stdout.strip()
+                if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+                    return cand
+        except (OSError, subprocess.SubprocessError):
+            pass
+    stage1_cand = os.path.join(repo_root, "rust", "build", "host", "stage1", "bin", tool_name)
+    if os.path.isfile(stage1_cand) and os.access(stage1_cand, os.X_OK):
+        return stage1_cand
     found = shutil.which(tool_name)
     if found:
         return found
@@ -497,16 +511,23 @@ def resolve_base_release_dirs(base, arch=None):
 
 
 def read_dynsym_defined(readelf, so_path):
-    out = subprocess.check_output([readelf, "-Ws", "--dyn-syms", so_path], text=True, errors="replace")
-    syms = set()
+    out = subprocess.check_output([readelf, "-W", "--dyn-syms", so_path], text=True, errors="replace")
+    syms = {}
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 8 and parts[0].endswith(":"):
+            sym_type = parts[3]
             bind = parts[4]
+            vis = parts[5]
             ndx = parts[6]
             name = parts[7].split("@")[0]
-            if ndx != "UND" and bind in ("GLOBAL", "WEAK", "UNIQUE") and name:
-                syms.add(name)
+            if (
+                ndx != "UND"
+                and bind in ("GLOBAL", "WEAK", "UNIQUE")
+                and vis not in ("HIDDEN", "INTERNAL")
+                and name
+            ):
+                syms.setdefault(name, set()).add(sym_type)
     return syms
 
 
@@ -521,13 +542,37 @@ def load_base_symbols(readelf, base_path):
     sym_other = set(re.findall(r"^\s*SYMBOL_ITEM_\w+\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", sym_c_text, re.M))
     sym_vp = read_dynsym_defined(readelf, os.path.join(syl_dir, "libvpmpdm.so"))
     sym_ext = read_dynsym_defined(readelf, os.path.join(ext_dir, "libcextern.so"))
+    sym_types = {}
+    providers = {}
+
+    def add_sym(name, typ, provider):
+        sym_types.setdefault(name, set()).add(typ)
+        plist = providers.setdefault(name, [])
+        if provider not in plist:
+            plist.append(provider)
+
+    for name in sym_func:
+        add_sym(name, "FUNC", "symbol.c")
+    for name in sym_obj:
+        add_sym(name, "OBJECT", "symbol.c")
+    for name in sym_other - sym_func - sym_obj:
+        add_sym(name, "NOTYPE", "symbol.c")
+    for name, types in sym_ext.items():
+        for t in types:
+            add_sym(name, t, "libcextern.so")
+    for name, types in sym_vp.items():
+        for t in types:
+            add_sym(name, t, "libvpmpdm.so")
+
     return {
         "func": sym_func,
         "obj": sym_obj,
         "sym_c": sym_other,
-        "libvpmpdm": sym_vp,
-        "libcextern": sym_ext,
-        "all": sym_other | sym_vp | sym_ext,
+        "libvpmpdm": set(sym_vp),
+        "libcextern": set(sym_ext),
+        "sym_types": sym_types,
+        "providers": providers,
+        "all": sym_other | set(sym_vp) | set(sym_ext),
         "source_path": base_path,
     }
 
@@ -628,8 +673,10 @@ def is_exempt_for_base(section_dict, key, label, families=None):
     if entry is None:
         return False
     bases = entry.get("bases")
-    if not bases:
-        return True
+    if not isinstance(bases, list) or not bases:
+        return False
+    if any(not isinstance(b, str) or not b.strip() or b.strip() in ("*", "all") for b in bases):
+        return False
     if label in bases:
         return True
     return bool(families and (set(bases) & set(families)))
@@ -1077,6 +1124,8 @@ def check_c_signatures(cc, base_path, api, exemptions, tmp_dir, label, family=""
             params.append("...")
         param_str = ", ".join(params) if params else "void"
         fn_ptr_ty = format_c_decl(api, fn["output"], f"(*__abi_fnty_{name})({param_str})", False)
+        typedef_lineno = len(lines) + 1
+        marker_to_item[typedef_lineno] = ("fn", name)
         lines.append(f"typedef {fn_ptr_ty};")
         lineno = len(lines) + 1
         marker_to_item[lineno] = ("fn", name)
@@ -1092,6 +1141,8 @@ def check_c_signatures(cc, base_path, api, exemptions, tmp_dir, label, family=""
             params.append("...")
         param_str = ", ".join(params) if params else "void"
         fn_ptr_ty = format_c_decl(api, fn["output"], f"(*__abi_shimty_{name})({param_str})", False)
+        typedef_lineno = len(lines) + 1
+        marker_to_item[typedef_lineno] = ("shim", name)
         lines.append(f"typedef {fn_ptr_ty};")
         lineno = len(lines) + 1
         marker_to_item[lineno] = ("shim", name)
@@ -1103,6 +1154,8 @@ def check_c_signatures(cc, base_path, api, exemptions, tmp_dir, label, family=""
         checked_statics.append(name)
         c_sym = st["link_name"]
         ptr_ty = format_c_decl(api, st["type_ast"], f"(*__abi_stty_{name})", not st["is_mutable"])
+        typedef_lineno = len(lines) + 1
+        marker_to_item[typedef_lineno] = ("static", name)
         lines.append(f"typedef {ptr_ty};")
         lineno = len(lines) + 1
         marker_to_item[lineno] = ("static", name)
@@ -1508,28 +1561,138 @@ def probe_c_availability(cc, base_path, api, tmp_dir, label):
 
 def check_dyn_symbols(api, exemptions, base_syms, label, family=""):
     ex_dyn = exemptions.get("dyn_sym", {})
-    missing_fns = sorted(
-        name
-        for name, fn in api["extern_fns"].items()
-        if not is_exempt_for_base(ex_dyn, name, label, family) and fn["link_name"] not in base_syms["all"]
-    )
-    missing_shims = sorted(
-        name
-        for name, fn in api["shim_fns"].items()
-        if not is_exempt_for_base(ex_dyn, name, label, family) and fn["link_name"] not in base_syms["all"]
-    )
-    missing_statics = sorted(
-        name
-        for name, st in api["statics"].items()
-        if not is_exempt_for_base(ex_dyn, name, label, family) and st["link_name"] not in base_syms["all"]
-    )
+    missing_fns = []
+    missing_shims = []
+    missing_statics = []
+    type_mismatches = []
+    provider_counts = {"symbol.c": 0, "libcextern.so": 0, "libvpmpdm.so": 0}
+    vpmpdm_only = []
+    sym_providers = {}
+
+    sym_types = base_syms.get("sym_types", {})
+    providers = base_syms.get("providers", {})
+
+    def inspect_entry(kind, name, link_name, expected_type, missing_list):
+        if is_exempt_for_base(ex_dyn, name, label, family):
+            return
+        if link_name not in base_syms["all"]:
+            missing_list.append(name)
+            return
+        provs = list(providers.get(link_name, []))
+        sym_providers[f"{kind}:{name}"] = provs
+        for p in provs:
+            if p in provider_counts:
+                provider_counts[p] += 1
+        if provs == ["libvpmpdm.so"]:
+            vpmpdm_only.append(name)
+        actual_types = sym_types.get(link_name, set())
+        if actual_types and "NOTYPE" not in actual_types and expected_type not in actual_types:
+            type_mismatches.append(
+                {
+                    "kind": kind,
+                    "name": name,
+                    "link_name": link_name,
+                    "expected": expected_type,
+                    "actual": sorted(actual_types),
+                    "providers": provs,
+                }
+            )
+
+    for name, fn in sorted(api["extern_fns"].items()):
+        inspect_entry("fn", name, fn["link_name"], "FUNC", missing_fns)
+    for name, fn in sorted(api["shim_fns"].items()):
+        inspect_entry("shim", name, fn["link_name"], "FUNC", missing_shims)
+    for name, st in sorted(api["statics"].items()):
+        inspect_entry("static", name, st["link_name"], "OBJECT", missing_statics)
+
     return {
         "source_path": base_syms["source_path"],
         "baseline_total": len(base_syms["all"]),
         "missing_fns": missing_fns,
         "missing_shims": missing_shims,
         "missing_statics": missing_statics,
+        "type_mismatches": type_mismatches,
+        "provider_summary": {
+            "counts": provider_counts,
+            "libvpmpdm_only": sorted(set(vpmpdm_only)),
+        },
+        "symbol_providers": sym_providers,
     }
+
+
+def compare_rodata_symbols(c_syms, r_syms, bit31_consts=None):
+    bit31_set = set(bit31_consts or ())
+    mismatches = []
+    benign_csgn = []
+    for k in sorted(c_syms):
+        if k not in r_syms:
+            mismatches.append({"sym": k, "reason": "missing_in_rust", "c": c_syms[k]})
+            continue
+        if k.startswith("__abi_cval_"):
+            cname = k[len("__abi_cval_"):]
+            if cname in bit31_set:
+                c_val = c_syms[k]
+                r_val = r_syms[k]
+                c_low = c_val & 0xFFFFFFFF
+                r_low = r_val & 0xFFFFFFFF
+                expected_r = c_low | 0xFFFFFFFF00000000 if (c_low & 0x80000000) else c_low
+                if not (
+                    isinstance(c_val, int)
+                    and isinstance(r_val, int)
+                    and c_val <= 0xFFFFFFFF
+                    and (c_low & 0x80000000) != 0
+                    and c_low == r_low
+                    and r_val == expected_r
+                ):
+                    mismatches.append(
+                        {"sym": k, "reason": "bit31_value_mismatch", "c": c_val, "rust": r_val}
+                    )
+                continue
+        if k.startswith("__abi_cneg_"):
+            cname = k[len("__abi_cneg_"):]
+            if cname in bit31_set:
+                if c_syms[k] == 0 and r_syms[k] == 1:
+                    continue
+                mismatches.append({"sym": k, "reason": "bit31_sign_unexpected", "c": c_syms[k], "rust": r_syms[k]})
+                continue
+        if k.startswith("__abi_csgn_"):
+            cname = k[len("__abi_csgn_"):]
+            if cname in bit31_set:
+                if c_syms[k] == 0 and r_syms[k] == 1:
+                    continue
+                mismatches.append({"sym": k, "reason": "bit31_csgn_unexpected", "c": c_syms[k], "rust": r_syms[k]})
+                continue
+            if c_syms[k] != r_syms[k]:
+                c_cneg = c_syms.get(f"__abi_cneg_{cname}")
+                r_cneg = r_syms.get(f"__abi_cneg_{cname}")
+                c_cval = c_syms.get(f"__abi_cval_{cname}")
+                r_cval = r_syms.get(f"__abi_cval_{cname}")
+                if (
+                    c_syms[k] == 1
+                    and r_syms[k] == 0
+                    and c_cneg == 0
+                    and r_cneg == 0
+                    and c_cval is not None
+                    and c_cval == r_cval
+                ):
+                    benign_csgn.append({"sym": k, "c": c_syms[k], "rust": r_syms[k], "val": c_cval})
+                else:
+                    mismatches.append(
+                        {
+                            "sym": k,
+                            "reason": "unsafe_const_sign_diff",
+                            "c": c_syms[k],
+                            "rust": r_syms[k],
+                            "c_cneg": c_cneg,
+                            "r_cneg": r_cneg,
+                            "c_val": c_cval,
+                            "r_val": r_cval,
+                        }
+                    )
+                continue
+        if c_syms[k] != r_syms[k]:
+            mismatches.append({"sym": k, "c": c_syms[k], "rust": r_syms[k]})
+    return mismatches, benign_csgn
 
 
 def audit_coverage_and_exemptions(api, exemptions, base_labels, base_families, verified_by_base):
@@ -1541,6 +1704,7 @@ def audit_coverage_and_exemptions(api, exemptions, base_labels, base_families, v
         "fields": {f"{s}.{f}" for s, st in api["structs"].items() for f, _ in st["fields"]},
         "field_arr_kind": {f"{s}.{f}" for s, st in api["structs"].items() for f, _ in st["fields"]},
         "field_int_kind": {f"{s}.{f}" for s, st in api["structs"].items() for f, _ in st["fields"]},
+        "const_bit31_sign": set(api["constants"].keys()),
         "constants": set(api["constants"].keys()),
         "fn_sig": set(api["extern_fns"].keys()) | set(api["shim_fns"].keys()),
         "static_sig": set(api["statics"].keys()),
@@ -1558,6 +1722,12 @@ def audit_coverage_and_exemptions(api, exemptions, base_labels, base_families, v
                 audit_errors.append(f"stale exemption {sec}.{key}: not exported by libc")
             if not isinstance(meta, dict) or not meta.get("category") or not meta.get("reason"):
                 audit_errors.append(f"malformed exemption {sec}.{key}: requires category and reason")
+                continue
+            bases = meta.get("bases")
+            if not isinstance(bases, list) or not bases:
+                audit_errors.append(f"unscoped exemption {sec}.{key}: requires non-empty explicit 'bases' list")
+            elif any(not isinstance(b, str) or not b.strip() or b.strip() in ("*", "all") for b in bases):
+                audit_errors.append(f"wildcard exemption {sec}.{key}: wildcards in 'bases' are forbidden")
 
     summary = {}
     for label in base_labels:
@@ -1726,6 +1896,11 @@ def main():
                 if not is_exempt_for_base(exemptions.get("fields", {}), f"{s}.{f}", label, families)
             }
             b_consts = {k for k in api["constants"] if not is_exempt_for_base(exemptions.get("constants", {}), k, label, families)}
+            b_bit31_consts = {
+                k
+                for k in b_consts
+                if is_exempt_for_base(exemptions.get("const_bit31_sign", {}), k, label, families)
+            }
             b_rfns = {
                 k
                 for k in api["rust_fns"]
@@ -1752,10 +1927,20 @@ def main():
                 b_bad_f = {tuple(n.split(".", 1)) for k, n in avail_err if k == "field"}
                 b_fields = {(s, f) for (s, f) in b_fields if s in b_structs and (s, f) not in b_bad_f}
                 b_consts -= {n for k, n in avail_err if k == "const"}
+                b_bit31_consts &= b_consts
                 b_skip_fsgn |= {tuple(n.split(".", 1)) for k, n in avail_err if k == "field_int"}
                 b_skip_fasgn |= {tuple(n.split(".", 1)) for k, n in avail_err if k == "field_arr_int"}
 
-            per_base_active[label] = (b_types, b_structs, b_fields, b_consts, b_skip_fsgn, b_skip_fasgn, b_rfns)
+            per_base_active[label] = (
+                b_types,
+                b_structs,
+                b_fields,
+                b_consts,
+                b_bit31_consts,
+                b_skip_fsgn,
+                b_skip_fasgn,
+                b_rfns,
+            )
             union_types |= b_types
             union_structs |= b_structs
             union_fields |= b_fields
@@ -1776,14 +1961,18 @@ def main():
             }
 
             dyn_res = check_dyn_symbols(api, exemptions, bound_syms[label], label, families)
+            sig_failed = sig_res["returncode"] != 0
             report["bases"][label] = {
                 "path": base_path,
                 "c_avail_errors": {f"{k}:{n}": v for (k, n), v in avail_err.items()},
                 "c_macro_fns": sorted(macro_fns),
+                "sig_returncode": sig_res["returncode"],
+                "sig_compile_failed": sig_failed,
                 "sig_checked_fns": len(sig_res["checked_fns"]),
                 "sig_checked_shims": len(sig_res["checked_shims"]),
                 "sig_checked_statics": len(sig_res["checked_statics"]),
                 "sig_errors": {f"{k}:{n}": v for (k, n), v in sig_res["errors"].items()},
+                "sig_raw_stderr": sig_res["raw_stderr"][:4000] if (sig_failed and not sig_res["errors"]) else "",
                 "layout_mismatches": [],
                 "const_sign_type_diffs": [],
                 "dyn_sym": dyn_res,
@@ -1811,7 +2000,7 @@ def main():
 
         total_failures = 0
         for label, base_path in bases:
-            b_types, b_structs, b_fields, b_consts, b_skip_fsgn, b_skip_fasgn, b_rfns = per_base_active[label]
+            b_types, b_structs, b_fields, b_consts, b_bit31_consts, b_skip_fsgn, b_skip_fasgn, b_rfns = per_base_active[label]
             c_obj, rc, cerr, cstderr = build_c_layout_probe(
                 cc,
                 base_path,
@@ -1826,36 +2015,43 @@ def main():
                 b_skip_fasgn,
                 b_rfns,
             )
+            b_rep = report["bases"][label]
+            sig_err_count = len(b_rep["sig_errors"])
+            if b_rep["sig_compile_failed"]:
+                total_failures += max(1, sig_err_count)
+            else:
+                total_failures += sig_err_count
+            ds = b_rep["dyn_sym"]
+            total_failures += (
+                len(ds["missing_fns"])
+                + len(ds["missing_shims"])
+                + len(ds["missing_statics"])
+                + len(ds["type_mismatches"])
+            )
+
             if rc != 0:
-                report["bases"][label]["c_layout_compile_failed"] = True
-                report["bases"][label]["c_layout_errors"] = {f"{k}:{n}": v for (k, n), v in cerr.items()}
+                b_rep["c_layout_compile_failed"] = True
+                b_rep["c_layout_errors"] = {f"{k}:{n}": v for (k, n), v in cerr.items()}
                 if not cerr:
-                    report["bases"][label]["c_layout_stderr"] = cstderr[:4000]
+                    b_rep["c_layout_stderr"] = cstderr[:4000]
                 total_failures += max(1, len(cerr))
                 continue
 
             c_syms = parse_rodata_symbols(c_obj, readelf)
-            mismatches = []
-            csgn_diffs = []
-            for k in sorted(c_syms):
-                if k not in r_syms:
-                    mismatches.append({"sym": k, "reason": "missing_in_rust", "c": c_syms[k]})
-                elif c_syms[k] != r_syms[k]:
-                    if k.startswith("__abi_csgn_"):
-                        csgn_diffs.append({"sym": k, "c": c_syms[k], "rust": r_syms[k]})
-                    else:
-                        mismatches.append({"sym": k, "c": c_syms[k], "rust": r_syms[k]})
+            mismatches, csgn_diffs = compare_rodata_symbols(c_syms, r_syms, bit31_consts=b_bit31_consts)
 
-            report["bases"][label]["c_rodata_symbols"] = len(c_syms)
-            report["bases"][label]["layout_mismatches"] = mismatches
-            report["bases"][label]["const_sign_type_diffs"] = csgn_diffs
+            b_rep["c_rodata_symbols"] = len(c_syms)
+            b_rep["layout_mismatches"] = mismatches
+            b_rep["const_sign_type_diffs"] = csgn_diffs
             total_failures += len(mismatches)
-            total_failures += len(report["bases"][label]["sig_errors"])
-            ds = report["bases"][label]["dyn_sym"]
-            total_failures += len(ds["missing_fns"]) + len(ds["missing_shims"]) + len(ds["missing_statics"])
 
         for e_label, ds in report["extra_sym_bases"].items():
-            total_failures += len(ds["missing_fns"]) + len(ds["missing_shims"]) + len(ds["missing_statics"])
+            total_failures += (
+                len(ds["missing_fns"])
+                + len(ds["missing_shims"])
+                + len(ds["missing_statics"])
+                + len(ds["type_mismatches"])
+            )
 
         cov_summary, audit_errors = audit_coverage_and_exemptions(
             api, exemptions, [label for label, _ in bases], base_families, verified_by_base
@@ -1873,10 +2069,16 @@ def main():
             cov = cov_summary[label]["_total"]
             ds = b["dyn_sym"]
             dyn_err = len(ds["missing_fns"]) + len(ds["missing_shims"]) + len(ds["missing_statics"])
+            dyn_type_err = len(ds["type_mismatches"])
+            sig_err_cnt = max(1, len(b["sig_errors"])) if b["sig_compile_failed"] else len(b["sig_errors"])
+            p_counts = ds["provider_summary"]["counts"]
+            vpmpdm_only_cnt = len(ds["provider_summary"]["libvpmpdm_only"])
             print(
                 f"[{label}] rodata={b.get('c_rodata_symbols', 0)} layout_err={len(b['layout_mismatches'])} "
-                f"sig_err={len(b['sig_errors'])} (fns={b['sig_checked_fns']}, shims={b['sig_checked_shims']}, statics={b['sig_checked_statics']}) "
-                f"dyn_err={dyn_err} (syms={ds['baseline_total']}) "
+                f"benign_csgn={len(b['const_sign_type_diffs'])} "
+                f"sig_err={sig_err_cnt} (fns={b['sig_checked_fns']}, shims={b['sig_checked_shims']}, statics={b['sig_checked_statics']}) "
+                f"dyn_err={dyn_err} dyn_type_err={dyn_type_err} "
+                f"(syms={ds['baseline_total']}, sym.c={p_counts['symbol.c']}, cextern={p_counts['libcextern.so']}, vpmpdm={p_counts['libvpmpdm.so']}, vpmpdm_only={vpmpdm_only_cnt}) "
                 f"audited={cov['audited']}/{cov['total']} ({cov['audited_pct']}%, auto={cov['auto_verified_pct']}%)"
             )
             for m in b["layout_mismatches"]:
@@ -1885,15 +2087,24 @@ def main():
                 print(f"  C_LAYOUT_ERROR [{label}] {k}: {v[0]}")
             for k, v in b["sig_errors"].items():
                 print(f"  SIG_MISMATCH [{label}] {k}: {v[0]}")
+            if b["sig_compile_failed"] and not b["sig_errors"]:
+                print(f"  SIG_COMPILE_ERROR [{label}] rc={b['sig_returncode']}: {b['sig_raw_stderr'][:300]}")
             for fn in ds["missing_fns"]:
                 print(f"  DYN_SYM_MISSING [{label}] fn: {fn}")
             for fn in ds["missing_shims"]:
                 print(f"  DYN_SYM_MISSING [{label}] shim: {fn}")
             for st in ds["missing_statics"]:
                 print(f"  DYN_SYM_MISSING [{label}] static: {st}")
+            for tm in ds["type_mismatches"]:
+                print(f"  DYN_SYM_TYPE_MISMATCH [{label}]: {tm}")
 
         for e_label, ds in report["extra_sym_bases"].items():
-            dyn_err = len(ds["missing_fns"]) + len(ds["missing_shims"]) + len(ds["missing_statics"])
+            dyn_err = (
+                len(ds["missing_fns"])
+                + len(ds["missing_shims"])
+                + len(ds["missing_statics"])
+                + len(ds["type_mismatches"])
+            )
             print(f"[sym:{e_label}] baseline={ds['baseline_total']} missing={dyn_err}")
             for fn in ds["missing_fns"]:
                 print(f"  DYN_SYM_MISSING [{e_label}] fn: {fn}")
@@ -1901,6 +2112,8 @@ def main():
                 print(f"  DYN_SYM_MISSING [{e_label}] shim: {fn}")
             for st in ds["missing_statics"]:
                 print(f"  DYN_SYM_MISSING [{e_label}] static: {st}")
+            for tm in ds["type_mismatches"]:
+                print(f"  DYN_SYM_TYPE_MISMATCH [{e_label}]: {tm}")
 
         if audit_errors and not args.discover:
             for e in audit_errors:

@@ -262,6 +262,7 @@ fn main() {
         .build()
         .expect("tokio runtime build failed");
     rt.block_on(async_main(cli));
+    rt.shutdown_timeout(Duration::from_secs(2));
 }
 
 async fn async_main(cli: Cli) {

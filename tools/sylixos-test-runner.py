@@ -1206,10 +1206,19 @@ def run_session(elf_path: Path, user_argv: list[str]) -> int:
                 )
             session.active_spawn_pid = None
         if ws_created and not keep_remote:
-            if session is not None and (session.had_timeout_or_kill or session.interrupted_sig is not None):
+            had_timeout_or_kill = session is not None and (
+                session.had_timeout_or_kill or session.interrupted_sig is not None
+            )
+            if had_timeout_or_kill:
                 time.sleep(0.05)
             try:
                 rm_res = transport.ws_rm(ws_id)
+                if not had_timeout_or_kill:
+                    for _ in range(20):
+                        if not (isinstance(rm_res, dict) and rm_res.get("workspaces_skipped")):
+                            break
+                        time.sleep(0.05)
+                        rm_res = transport.ws_rm(ws_id)
                 if isinstance(rm_res, dict) and rm_res.get("workspaces_skipped"):
                     warn = rm_res.get("warning") or f"skipped removing workspace {ws_id}"
                     sys.stderr.write(f"[sylixos-runner] warning: {warn}\n")

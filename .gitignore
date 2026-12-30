@@ -1,6 +1,9 @@
 dist/
 rust/
-**/target/
+/target/
+tests/**/target/
+crates/*/target/
+tools/*/target/
 **/__pycache__/
 *.pyc
 *.pyo

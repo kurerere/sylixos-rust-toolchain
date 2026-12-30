@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export PYTHONDONTWRITEBYTECODE=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PATCH_DIR="${REPO_ROOT}/patches"
@@ -29,8 +31,8 @@ Options:
   -h, --help               Show this help message
 
 Environment:
-  RUSTC_BIN                Optional path to host rustc binary (defaults to rustc in PATH)
-  CARGO_BIN                Optional path to host cargo binary (defaults to cargo in PATH)
+  RUSTC_BIN                Optional path to host rustc binary (defaults to matching rust_tag or rustc in PATH)
+  CARGO_BIN                Optional path to host cargo binary (defaults to matching rust_tag or cargo in PATH)
 EOF
 }
 
@@ -110,6 +112,7 @@ read_rev() {
 }
 
 RUST_REPO="$(read_rev rust_repo)"
+RUST_TAG="$(read_rev rust_tag)"
 RUST_REV="$(read_rev rust_rev)"
 BACKTRACE_REPO="$(read_rev backtrace_repo)"
 BACKTRACE_REV="$(read_rev backtrace_rev)"
@@ -141,6 +144,14 @@ resolve_host_tool() {
             exit 1
         fi
     else
+        if command -v rustup >/dev/null 2>&1; then
+            local by_tag=""
+            by_tag="$(rustup which --toolchain "${RUST_TAG}" "${tool_name}" 2>/dev/null || true)"
+            if [[ -n "${by_tag}" && -x "${by_tag}" && "${by_tag}" != "${REPO_ROOT}/dist/"* ]]; then
+                echo "${by_tag}"
+                return 0
+            fi
+        fi
         candidate="$(command -v "${tool_name}" || true)"
         if [[ -z "${candidate}" ]]; then
             echo "error: ${tool_name} not found in PATH; set ${env_name}" >&2
@@ -157,7 +168,7 @@ resolve_host_tool() {
         fi
         local via_rustup=""
         via_rustup="$(rustup which "${tool_name}" 2>/dev/null || true)"
-        if [[ -n "${via_rustup}" && -x "${via_rustup}" ]]; then
+        if [[ -n "${via_rustup}" && -x "${via_rustup}" && "${via_rustup}" != "${REPO_ROOT}/dist/"* ]]; then
             resolved="${via_rustup}"
         else
             echo "error: failed to resolve non-shim host ${tool_name}; set ${env_name}" >&2
@@ -166,6 +177,27 @@ resolve_host_tool() {
     fi
 
     echo "${resolved}"
+}
+
+verify_host_tool_version() {
+    local tool_name="$1"
+    local tool_bin="$2"
+    local expected_tag="$3"
+    local ver_line=""
+    ver_line="$("${tool_bin}" -V 2>/dev/null || true)"
+    if [[ -z "${ver_line}" ]]; then
+        echo "error: failed to query version from ${tool_name}: ${tool_bin}" >&2
+        exit 1
+    fi
+    local raw_ver
+    raw_ver="$(awk '{print $2}' <<< "${ver_line}")"
+    local actual_core="${raw_ver%%-*}"
+    local expected_core="${expected_tag%%-*}"
+    if [[ "${actual_core}" != "${expected_core}" ]]; then
+        echo "error: host ${tool_name} version mismatch: got '${ver_line}' (core ${actual_core}), expected rust_tag '${expected_tag}' (${expected_core})" >&2
+        echo "hint: install Rust ${expected_tag} or set RUSTC_BIN/CARGO_BIN explicitly" >&2
+        exit 1
+    fi
 }
 
 fetch_repo_exact() {
@@ -285,15 +317,23 @@ if [[ "${CHECK_ONLY}" -eq 1 ]]; then
     exit 0
 fi
 
-BOOTSTRAP_FILE="${DEST_DIR}/bootstrap.toml"
+DEST_DIR_ABS="$(cd "${DEST_DIR}" && pwd -P)"
+LD_BIN_DIR="${DEST_DIR_ABS}/build/sylixos-ld-bin"
+BOOTSTRAP_FILE="${DEST_DIR_ABS}/bootstrap.toml"
+
 if [[ ! -f "${BOOTSTRAP_FILE}" || "${WRITE_BOOTSTRAP}" -eq 1 ]]; then
     HOST_RUSTC="$(resolve_host_tool RUSTC_BIN rustc)"
     HOST_CARGO="$(resolve_host_tool CARGO_BIN cargo)"
-    cat > "${BOOTSTRAP_FILE}" <<EOF
+    verify_host_tool_version "rustc" "${HOST_RUSTC}" "${RUST_TAG}"
+    verify_host_tool_version "cargo" "${HOST_CARGO}" "${RUST_TAG}"
+
+    BOOTSTRAP_TMP="${BOOTSTRAP_FILE}.tmp.$$"
+    cat > "${BOOTSTRAP_TMP}" <<EOF
 change-id = "ignore"
 
 [llvm]
 download-ci-llvm = "if-unchanged"
+static-libstdcpp = true
 
 [build]
 rustc = "${HOST_RUSTC}"
@@ -301,27 +341,32 @@ cargo = "${HOST_CARGO}"
 local-rebuild = true
 submodules = false
 optimized-compiler-builtins = false
+description = "sylixos"
 host = ["x86_64-unknown-linux-gnu"]
 target = ["x86_64-unknown-linux-gnu", "aarch64-unknown-sylixos"]
 
 [rust]
 channel = "nightly"
 deny-warnings = false
+remap-debuginfo = true
 
 [target.aarch64-unknown-sylixos]
 cc = "aarch64-sylixos-elf-gcc"
 cxx = "aarch64-sylixos-elf-g++"
 ar = "aarch64-sylixos-elf-ar"
 ranlib = "aarch64-sylixos-elf-ranlib"
-linker = "aarch64-sylixos-rust-ld"
+linker = "${LD_BIN_DIR}/aarch64-sylixos-rust-ld"
+rpath = false
 
 [target.x86_64-unknown-sylixos]
 cc = "x86_64-sylixos-elf-gcc"
 cxx = "x86_64-sylixos-elf-g++"
 ar = "x86_64-sylixos-elf-ar"
 ranlib = "x86_64-sylixos-elf-ranlib"
-linker = "x86_64-sylixos-rust-ld"
+linker = "${LD_BIN_DIR}/x86_64-sylixos-rust-ld"
+rpath = false
 EOF
+    mv -f "${BOOTSTRAP_TMP}" "${BOOTSTRAP_FILE}"
     echo "wrote: ${BOOTSTRAP_FILE}"
 fi
 

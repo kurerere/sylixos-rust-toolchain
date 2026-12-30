@@ -1,0 +1,30 @@
+name: Offline CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  offline-checks:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run repository invariant checks
+        run: python3 tools/check-repo.py --strict
+
+      - name: Run native linker wrapper unit tests
+        run: cargo test --manifest-path tools/sylixos-rust-ld/Cargo.toml --target-dir "${RUNNER_TEMP}/sylixos-rust-ld-target"
+
+      - name: Run verification tool self-tests
+        run: python3 tools/self-test.py
+
+      - name: Check crates upstream manifest offline
+        run: python3 tools/crates-sync.py check --offline

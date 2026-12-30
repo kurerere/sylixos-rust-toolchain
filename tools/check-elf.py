@@ -6,9 +6,12 @@ import shutil
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+
 
 ARCH_CONFIGS = {
     "aarch64": {
+        "target": "aarch64-unknown-sylixos",
         "toolchain_bin": "/opt/acoinfo/realevo-stream/compiler/aarch64-sylixos-toolchain/bin",
         "prefix": "aarch64-sylixos-elf",
         "cc_env": "SYLIXOS_CC",
@@ -17,6 +20,7 @@ ARCH_CONFIGS = {
         "e_machine": 183,
     },
     "x86_64": {
+        "target": "x86_64-unknown-sylixos",
         "toolchain_bin": "/opt/acoinfo/realevo-stream/compiler/x86_64-sylixos-toolchain/bin",
         "prefix": "x86_64-sylixos-elf",
         "cc_env": "SYLIXOS_X86_64_CC",
@@ -32,6 +36,32 @@ CRT_WEAK_EXACT = {
     "_Jv_RegisterClasses",
     "__gmon_start__",
 }
+
+CDYLIB_HOST_VPMPDM_SYMS = {
+    "__gnu_unwind_object_mutex",
+    "__gnu_unwind_seen_objects",
+    "__gnu_unwind_unseen_objects",
+    "environ",
+}
+
+FORBIDDEN_VIS = {"HIDDEN", "INTERNAL"}
+
+DEFAULT_NEEDED_APP = {"libvpmpdm.so", "libcextern.so"}
+DEFAULT_NEEDED_CDYLIB = {"libcextern.so"}
+
+EL0_TRAP_MRS_BASES = {
+    0xD5380600: "id_aa64isar0_el1",
+    0xD5380400: "id_aa64pfr0_el1",
+}
+
+INLINE_LSE_RE = re.compile(
+    r"^(?:cas(?:a|l|al)?(?:b|h)?|casp(?:a|l|al)?|swp(?:a|l|al)?(?:b|h)?|"
+    r"(?:ld|st)(?:add|clr|eor|set|smax|smin|umax|umin)(?:a|l|al)?(?:b|h)?)$"
+)
+
+OUTLINE_LSE_RE = re.compile(r"__aarch64_(cas|swp|ldadd|ldclr|ldset|ldeor)[0-9_a-z]*")
+
+HOST_PATH_BYTES_RE = re.compile(rb"/(?:home|Users)/[A-Za-z0-9._-]+(?:/[^\x00\s\"'<>]{1,120})?")
 
 
 def elf_matches_machine(path, expected_machine):
@@ -206,27 +236,133 @@ def resolve_base_dirs(base, arch):
 
 
 def read_dynsym_defined(readelf, so_path):
-    out = subprocess.check_output([readelf, "-Ws", "--dyn-syms", so_path], text=True, errors="replace")
-    syms = set()
+    out = subprocess.check_output([readelf, "-W", "--dyn-syms", so_path], text=True, errors="replace")
+    syms = {}
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 8 and parts[0].endswith(":"):
+            sym_type = parts[3]
             bind = parts[4]
+            vis = parts[5]
             ndx = parts[6]
             name = parts[7].split("@")[0]
-            if ndx != "UND" and bind in ("GLOBAL", "WEAK", "UNIQUE") and name:
-                syms.add(name)
+            if (
+                ndx != "UND"
+                and bind in ("GLOBAL", "WEAK", "UNIQUE")
+                and vis not in FORBIDDEN_VIS
+                and name
+            ):
+                syms.setdefault(name, set()).add(sym_type)
     return syms
+
+
+def read_soname(readelf, so_path):
+    out = subprocess.check_output([readelf, "-dW", so_path], text=True, errors="replace")
+    for line in out.splitlines():
+        m = re.search(r"\(SONAME\)\s+Library soname:\s+\[([^\]]+)\]", line)
+        if m:
+            return m.group(1)
+    return os.path.basename(so_path)
+
+
+def merge_type_maps(maps):
+    merged = {}
+    for mp in maps:
+        for name, types in mp.items():
+            merged.setdefault(name, set()).update(types)
+    return merged
+
+
+def intersect_type_maps(map_a, map_b):
+    out = {}
+    for name in set(map_a) & set(map_b):
+        inter = map_a[name] & map_b[name]
+        out[name] = inter if inter else (map_a[name] | map_b[name])
+    return out
 
 
 def load_base_symbols(readelf, base_path, arch):
     syl_dir, ext_dir = resolve_base_dirs(base_path, arch)
     with open(os.path.join(syl_dir, "symbol.c"), "r", encoding="utf-8", errors="replace") as f:
         sym_c_text = f.read()
-    sym_c = set(re.findall(r"^\s*SYMBOL_ITEM_\w+\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", sym_c_text, re.M))
+    sym_c = {}
+    for m in re.finditer(r"^\s*SYMBOL_ITEM_(\w+)\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)", sym_c_text, re.M):
+        kind, name = m.group(1), m.group(2)
+        if kind == "FUNC":
+            sym_c.setdefault(name, set()).add("FUNC")
+        elif kind == "OBJ":
+            sym_c.setdefault(name, set()).add("OBJECT")
+        else:
+            sym_c.setdefault(name, set()).add("NOTYPE")
     sym_vp = read_dynsym_defined(readelf, os.path.join(syl_dir, "libvpmpdm.so"))
     sym_ext = read_dynsym_defined(readelf, os.path.join(ext_dir, "libcextern.so"))
-    return sym_c | sym_vp | sym_ext
+    vp_host_hooks = {k: v for k, v in sym_vp.items() if k in CDYLIB_HOST_VPMPDM_SYMS}
+    app_map = merge_type_maps([sym_c, sym_ext, sym_vp])
+    cdylib_map = merge_type_maps([sym_c, sym_ext, vp_host_hooks])
+    return {
+        "sym_c": sym_c,
+        "libcextern": sym_ext,
+        "libvpmpdm": sym_vp,
+        "app": app_map,
+        "cdylib": cdylib_map,
+    }
+
+
+def collect_extra_libs(readelf, extra_libs, sysroot, arch_cfg):
+    so_paths = []
+    seen = set()
+
+    def add_so(p):
+        norm = os.path.abspath(p)
+        if norm not in seen:
+            seen.add(norm)
+            so_paths.append(norm)
+
+    for item in extra_libs:
+        if os.path.isfile(item):
+            add_so(item)
+        elif os.path.isdir(item):
+            for entry in sorted(os.listdir(item)):
+                if ".so" in entry:
+                    cand = os.path.join(item, entry)
+                    if os.path.isfile(cand) and elf_matches_machine(cand, arch_cfg["e_machine"]):
+                        add_so(cand)
+        else:
+            raise RuntimeError(f"--extra-lib path does not exist: {item}")
+
+    if sysroot:
+        if not os.path.isdir(sysroot):
+            raise RuntimeError(f"--sysroot directory does not exist: {sysroot}")
+        target = arch_cfg["target"]
+        cand_dirs = [
+            os.path.join(sysroot, "lib", "rustlib", target, "lib"),
+            os.path.join(sysroot, target, "lib"),
+            sysroot,
+        ]
+        found_dir = None
+        for d in cand_dirs:
+            if os.path.isdir(d):
+                found_dir = d
+                for entry in sorted(os.listdir(d)):
+                    if ".so" in entry:
+                        cand = os.path.join(d, entry)
+                        if os.path.isfile(cand) and elf_matches_machine(cand, arch_cfg["e_machine"]):
+                            add_so(cand)
+                if found_dir != sysroot:
+                    break
+
+    extra_needed = set()
+    extra_syms = {}
+    for so in so_paths:
+        if not elf_matches_machine(so, arch_cfg["e_machine"]):
+            raise RuntimeError(f"extra library arch mismatch for {arch_cfg['target']}: {so}")
+        soname = read_soname(readelf, so)
+        extra_needed.add(soname)
+        extra_needed.add(os.path.basename(so))
+        defined = read_dynsym_defined(readelf, so)
+        for name, types in defined.items():
+            extra_syms.setdefault(name, set()).update(types)
+    return extra_needed, extra_syms
 
 
 def check_elf_header(readelf, path, arch_cfg):
@@ -256,6 +392,13 @@ def check_program_headers(readelf, path, arch_cfg):
             errors.append("forbidden PT_GNU_EH_FRAME program header present")
         elif s.startswith("TLS"):
             errors.append("forbidden PT_TLS program header present (target uses emulated TLS)")
+        elif s.startswith("INTERP"):
+            errors.append("forbidden PT_INTERP program header present")
+        elif s.startswith("GNU_STACK"):
+            parts = s.split()
+            flags_str = "".join(parts[6:-1]) if len(parts) >= 8 else ""
+            if "E" in flags_str:
+                errors.append(f"forbidden executable PT_GNU_STACK program header ({flags_str})")
         elif s.startswith("LOAD"):
             parts = s.split()
             align_str = parts[-1]
@@ -300,26 +443,23 @@ def check_dynamic(readelf, path):
         errors.append("missing DT_HASH dynamic tag")
     if "GNU_HASH" in tags:
         errors.append("forbidden DT_GNU_HASH dynamic tag present")
+    if "RPATH" in tags:
+        errors.append("forbidden DT_RPATH dynamic tag present")
+    if "RUNPATH" in tags:
+        errors.append("forbidden DT_RUNPATH dynamic tag present")
     for ver_tag in ("VERSYM", "VERDEF", "VERDEFNUM", "VERNEED", "VERNEEDNUM"):
         if ver_tag in tags:
             errors.append(f"forbidden DT_{ver_tag} dynamic tag present")
     return errors, needed
 
 
-EL0_TRAP_MRS_BASES = {
-    0xD5380600: "id_aa64isar0_el1",
-    0xD5380400: "id_aa64pfr0_el1",
-}
-
-
-def check_disassembly(objdump, path, arch):
+def check_disassembly(objdump, path, arch, allow_lse=False):
     if arch != "aarch64":
         return []
     out = subprocess.check_output([objdump, "-d", path], text=True, errors="replace")
     errors = []
     insn_re = re.compile(r"^\s*[0-9a-fA-F]+:\s+([0-9a-fA-F]+)\s+(.*)$")
     x18_re = re.compile(r"\b[xw]18\b", re.IGNORECASE)
-    lse_re = re.compile(r"__aarch64_(cas|swp|ldadd|ldclr|ldset|ldeor)[0-9_a-z]*")
 
     for line in out.splitlines():
         m = insn_re.match(line)
@@ -327,17 +467,23 @@ def check_disassembly(objdump, path, arch):
             continue
         word_hex = m.group(1)
         raw_insn = m.group(2)
-        if lse_re.search(raw_insn):
+        if not allow_lse and OUTLINE_LSE_RE.search(raw_insn):
             errors.append(f"forbidden LSE outline-atomic reference in disassembly: {line.strip()}")
             if len(errors) >= 10:
                 break
         cleaned = re.sub(r"<[^>]*>", "", raw_insn)
         cleaned = re.sub(r"//.*", "", cleaned)
+        tokens = cleaned.split()
+        mnemonic = tokens[0].lower() if tokens else ""
+        if not allow_lse and mnemonic and INLINE_LSE_RE.match(mnemonic):
+            errors.append(f"forbidden inline ARMv8.1 LSE instruction '{mnemonic}' in disassembly: {line.strip()}")
+            if len(errors) >= 10:
+                break
         if x18_re.search(cleaned):
             errors.append(f"forbidden x18/w18 register operand in disassembly: {line.strip()}")
             if len(errors) >= 10:
                 break
-        if len(word_hex) == 8 and cleaned.lstrip().lower().startswith("mrs"):
+        if len(word_hex) == 8 and mnemonic == "mrs":
             word_val = int(word_hex, 16)
             base_word = word_val & 0xFFFFFFE0
             if base_word in EL0_TRAP_MRS_BASES and word_val != base_word:
@@ -351,35 +497,68 @@ def check_disassembly(objdump, path, arch):
     return errors
 
 
-def check_undefined_symbols(readelf, path, allowed_syms, arch):
-    out = subprocess.check_output([readelf, "-Ws", "--dyn-syms", path], text=True, errors="replace")
+def check_undefined_symbols(readelf, path, allowed_map, vpmpdm_only_syms, effective_mode, arch, allow_lse=False):
+    out = subprocess.check_output([readelf, "-W", "--dyn-syms", path], text=True, errors="replace")
     errors = []
-    lse_re = re.compile(r"__aarch64_(cas|swp|ldadd|ldclr|ldset|ldeor)[0-9_a-z]*") if arch == "aarch64" else None
+    seen = set()
     for line in out.splitlines():
         parts = line.split()
         if len(parts) < 8 or not parts[0].endswith(":"):
             continue
+        sym_type = parts[3]
         bind = parts[4]
         ndx = parts[6]
         name = parts[7].split("@")[0]
-        if ndx != "UND" or not name:
+        if ndx != "UND" or not name or name in seen:
             continue
-        if lse_re and lse_re.match(name):
+        seen.add(name)
+        if arch == "aarch64" and not allow_lse and OUTLINE_LSE_RE.match(name):
             errors.append(f"forbidden LSE outline-atomic undefined symbol: {name}")
             continue
         if bind == "LOCAL":
             continue
         if bind == "WEAK" and (name in CRT_WEAK_EXACT or name.startswith("_ITM_")):
             continue
-        if name not in allowed_syms:
-            errors.append(f"undefined dynamic symbol not in base baseline ({bind}): {name}")
+        if name not in allowed_map:
+            if effective_mode == "cdylib" and name in vpmpdm_only_syms:
+                errors.append(
+                    f"undefined dynamic symbol provided only by libvpmpdm.so (forbidden in cdylib): {name}"
+                )
+            else:
+                errors.append(f"undefined dynamic symbol not in allowed baseline ({bind}): {name}")
+            continue
+        base_types = allowed_map[name]
+        if sym_type in ("FUNC", "OBJECT") and base_types and "NOTYPE" not in base_types and sym_type not in base_types:
+            errors.append(
+                f"undefined dynamic symbol type mismatch for {name}: expected {sym_type}, baseline has {sorted(base_types)}"
+            )
+    return errors
+
+
+def check_host_paths(path):
+    errors = []
+    try:
+        data = open(path, "rb").read()
+    except OSError as exc:
+        return [f"failed to read ELF for host path scan: {exc}"]
+    hits = []
+    seen = set()
+    for m in HOST_PATH_BYTES_RE.finditer(data):
+        val = m.group(0).decode("utf-8", errors="replace")
+        if val not in seen:
+            seen.add(val)
+            hits.append(val)
+            if len(hits) >= 5:
+                break
+    for h in hits:
+        errors.append(f"forbidden host path string in release ELF: {h}")
     return errors
 
 
 def infer_mode(readelf, path, needed):
     if "libvpmpdm.so" in needed:
         return "app"
-    out = subprocess.check_output([readelf, "-Ws", "--dyn-syms", path], text=True, errors="replace")
+    out = subprocess.check_output([readelf, "-W", "--dyn-syms", path], text=True, errors="replace")
     for line in out.splitlines():
         parts = line.split()
         if len(parts) >= 8 and parts[0].endswith(":"):
@@ -388,7 +567,19 @@ def infer_mode(readelf, path, needed):
     return "cdylib"
 
 
-def check_one(readelf, objdump, path, mode, allowed_syms, arch, arch_cfg):
+def check_one(
+    readelf,
+    objdump,
+    path,
+    mode,
+    baseline,
+    extra_needed,
+    extra_syms,
+    arch,
+    arch_cfg,
+    allow_lse=False,
+    strict_release=False,
+):
     if not os.path.isfile(path):
         return [f"file not found: {path}"], None
 
@@ -403,13 +594,37 @@ def check_one(readelf, objdump, path, mode, allowed_syms, arch, arch_cfg):
     if effective_mode == "app":
         if "libvpmpdm.so" not in needed:
             errors.append("app ELF missing required DT_NEEDED libvpmpdm.so")
-    elif effective_mode == "cdylib":
+        allowed_needed = DEFAULT_NEEDED_APP | extra_needed
+        allowed_map = merge_type_maps([baseline["app"], extra_syms])
+    else:
         if "libvpmpdm.so" in needed:
             errors.append("cdylib ELF must NOT have DT_NEEDED libvpmpdm.so")
+        allowed_needed = (DEFAULT_NEEDED_CDYLIB | extra_needed) - {"libvpmpdm.so"}
+        allowed_map = merge_type_maps([baseline["cdylib"], extra_syms])
 
-    errors.extend(check_disassembly(objdump, path, arch))
-    errors.extend(check_undefined_symbols(readelf, path, allowed_syms, arch))
-    return errors, (effective_mode, needed)
+    for lib in needed:
+        if lib not in allowed_needed:
+            hint = ""
+            if lib.startswith("libstd-") and lib.endswith(".so"):
+                hint = " (pass --sysroot <toolchain> or --extra-lib <libstd.so> for prefer-dynamic)"
+            errors.append(f"forbidden non-whitelist DT_NEEDED: {lib}{hint}")
+
+    vpmpdm_only = set(baseline["app"]) - set(baseline["cdylib"])
+    errors.extend(check_disassembly(objdump, path, arch, allow_lse=allow_lse))
+    errors.extend(
+        check_undefined_symbols(
+            readelf,
+            path,
+            allowed_map,
+            vpmpdm_only,
+            effective_mode,
+            arch,
+            allow_lse=allow_lse,
+        )
+    )
+    if strict_release:
+        errors.extend(check_host_paths(path))
+    return errors, (effective_mode, needed, len(allowed_map))
 
 
 def main():
@@ -419,6 +634,10 @@ def main():
     parser.add_argument("--base", action="append", default=[])
     parser.add_argument("--base365", default="")
     parser.add_argument("--base390", default="")
+    parser.add_argument("--extra-lib", action="append", default=[])
+    parser.add_argument("--sysroot", default="")
+    parser.add_argument("--allow-lse", action="store_true")
+    parser.add_argument("--strict-release", action="store_true")
     parser.add_argument("--toolchain-bin", default="")
     parser.add_argument("--readelf", default="")
     parser.add_argument("--objdump", default="")
@@ -431,27 +650,54 @@ def main():
     readelf = resolve_tool(f"{prefix}-readelf", arch_cfg, args.readelf, args.toolchain_bin)
     objdump = resolve_tool(f"{prefix}-objdump", arch_cfg, args.objdump, args.toolchain_bin)
 
-    allowed_syms = None
+    baseline = None
     for b in bases:
         try:
             syms = load_base_symbols(readelf, b, args.arch)
         except RuntimeError as exc:
             sys.stderr.write(f"error: {exc}\n")
             sys.exit(1)
-        allowed_syms = syms if allowed_syms is None else (allowed_syms & syms)
+        if baseline is None:
+            baseline = syms
+        else:
+            baseline = {
+                "sym_c": intersect_type_maps(baseline["sym_c"], syms["sym_c"]),
+                "libcextern": intersect_type_maps(baseline["libcextern"], syms["libcextern"]),
+                "libvpmpdm": intersect_type_maps(baseline["libvpmpdm"], syms["libvpmpdm"]),
+                "app": intersect_type_maps(baseline["app"], syms["app"]),
+                "cdylib": intersect_type_maps(baseline["cdylib"], syms["cdylib"]),
+            }
+
+    try:
+        extra_needed, extra_syms = collect_extra_libs(readelf, args.extra_lib, args.sysroot, arch_cfg)
+    except RuntimeError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        sys.exit(1)
 
     failed = False
     for path in args.elfs:
-        errors, info = check_one(readelf, objdump, path, args.mode, allowed_syms, args.arch, arch_cfg)
+        errors, info = check_one(
+            readelf,
+            objdump,
+            path,
+            args.mode,
+            baseline,
+            extra_needed,
+            extra_syms,
+            args.arch,
+            arch_cfg,
+            allow_lse=args.allow_lse,
+            strict_release=args.strict_release,
+        )
         if errors:
             failed = True
             sys.stderr.write(f"FAIL {path}:\n")
             for err in errors:
                 sys.stderr.write(f"  - {err}\n")
         else:
-            mode_str, needed = info
+            mode_str, needed, sym_count = info
             print(
-                f"PASS {path} (mode={mode_str}, needed={needed}, bases={len(bases)}, baseline_syms={len(allowed_syms)})"
+                f"PASS {path} (mode={mode_str}, needed={needed}, bases={len(bases)}, baseline_syms={sym_count})"
             )
 
     sys.exit(1 if failed else 0)

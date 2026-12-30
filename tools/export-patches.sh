@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+export PYTHONDONTWRITEBYTECODE=1
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 PATCH_DIR="${REPO_ROOT}/patches"
@@ -49,24 +51,33 @@ read_rev() {
     awk -F= -v k="${key}" '$1 == k { print $2; exit }' "${BASE_REVS_FILE}" | tr -d '[:space:]'
 }
 
-set_rev() {
-    local key="$1"
-    local val="$2"
-    python3 - "${BASE_REVS_FILE}" "${key}" "${val}" <<'EOF'
+write_updated_revs() {
+    local src_file="$1"
+    local dst_file="$2"
+    local new_rust_rev="$3"
+    local new_bt_rev="$4"
+    python3 - "${src_file}" "${dst_file}" "${new_rust_rev}" "${new_bt_rev}" <<'EOF'
 import sys
-path, key, val = sys.argv[1], sys.argv[2], sys.argv[3]
-lines = open(path, "r", encoding="utf-8").read().splitlines()
+
+src_path, dst_path, rust_rev, bt_rev = sys.argv[1:5]
+updates = {"rust_rev": rust_rev, "backtrace_rev": bt_rev}
+lines = open(src_path, "r", encoding="utf-8").read().splitlines()
 out = []
-replaced = False
+seen = set()
 for line in lines:
-    if line.startswith(key + "="):
-        out.append(f"{key}={val}")
-        replaced = True
-    else:
+    matched = False
+    for key, val in updates.items():
+        if line.startswith(key + "="):
+            out.append(f"{key}={val}")
+            seen.add(key)
+            matched = True
+            break
+    if not matched:
         out.append(line)
-if not replaced:
-    out.append(f"{key}={val}")
-with open(path, "w", encoding="utf-8") as f:
+for key, val in updates.items():
+    if key not in seen:
+        out.append(f"{key}={val}")
+with open(dst_path, "w", encoding="utf-8") as f:
     f.write("\n".join(out) + "\n")
 EOF
 }
@@ -78,21 +89,17 @@ for dir in "${RUST_DIR}" "${BT_DIR}"; do
     fi
 done
 
-RUST_HEAD="$(git -C "${RUST_DIR}" rev-parse HEAD)"
-BT_HEAD="$(git -C "${BT_DIR}" rev-parse HEAD)"
-
 if [[ ! -f "${BASE_REVS_FILE}" ]]; then
     echo "error: missing ${BASE_REVS_FILE}" >&2
     exit 1
 fi
 
+RUST_HEAD="$(git -C "${RUST_DIR}" rev-parse HEAD)"
+BT_HEAD="$(git -C "${BT_DIR}" rev-parse HEAD)"
 EXPECTED_RUST_REV="$(read_rev rust_rev)"
 EXPECTED_BT_REV="$(read_rev backtrace_rev)"
 
-if [[ "${UPDATE_REVS}" -eq 1 ]]; then
-    set_rev rust_rev "${RUST_HEAD}"
-    set_rev backtrace_rev "${BT_HEAD}"
-else
+if [[ "${UPDATE_REVS}" -eq 0 ]]; then
     if [[ "${RUST_HEAD}" != "${EXPECTED_RUST_REV}" ]]; then
         echo "error: rust HEAD (${RUST_HEAD}) != BASE_REVS rust_rev (${EXPECTED_RUST_REV}); pass --update-revs to update" >&2
         exit 1
@@ -104,18 +111,40 @@ else
 fi
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "${TMP_DIR}"' EXIT
+COMMIT_TMPS=()
 
-export_repo_patch() {
+cleanup() {
+    local f
+    for f in "${COMMIT_TMPS[@]:-}"; do
+        if [[ -n "${f}" && -e "${f}" ]]; then
+            rm -f "${f}"
+        fi
+    done
+    rm -rf "${TMP_DIR}"
+}
+trap cleanup EXIT
+
+STAGED_BASE_REVS="${TMP_DIR}/BASE_REVS.txt"
+if [[ "${UPDATE_REVS}" -eq 1 ]]; then
+    write_updated_revs "${BASE_REVS_FILE}" "${STAGED_BASE_REVS}" "${RUST_HEAD}" "${BT_HEAD}"
+fi
+
+stage_and_verify_patch() {
     local name="$1"
     local repo_dir="$2"
-    local out_patch="$3"
+    local staged_patch="$3"
     local exclude_submodule="$4"
 
+    local git_dir
+    git_dir="$(git -C "${repo_dir}" rev-parse --absolute-git-dir)"
     local tmp_index="${TMP_DIR}/${name}.index"
-    local raw_patch="${TMP_DIR}/${name}.patch"
+    local tmp_obj_dir="${TMP_DIR}/${name}.objects"
+    mkdir -p "${tmp_obj_dir}"
 
-    GIT_INDEX_FILE="${tmp_index}" git -C "${repo_dir}" read-tree HEAD
+    GIT_INDEX_FILE="${tmp_index}" \
+        GIT_OBJECT_DIRECTORY="${tmp_obj_dir}" \
+        GIT_ALTERNATE_OBJECT_DIRECTORIES="${git_dir}/objects" \
+        git -C "${repo_dir}" read-tree HEAD
 
     local file_list="${TMP_DIR}/${name}.files"
     : > "${file_list}"
@@ -131,14 +160,17 @@ export_repo_patch() {
         local uniq_list="${TMP_DIR}/${name}.files.uniq"
         python3 - "${file_list}" "${uniq_list}" "${exclude_submodule}" <<'EOF'
 import sys
+
 src, dst, excl = sys.argv[1], sys.argv[2], sys.argv[3]
 data = open(src, "rb").read()
 items = []
 seen = set()
+excl_bytes = excl.encode("utf-8")
+excl_prefix = (excl + "/").encode("utf-8")
 for raw in data.split(b"\0"):
     if not raw:
         continue
-    if excl and (raw == excl.encode() or raw.startswith((excl + "/").encode())):
+    if excl and (raw == excl_bytes or raw.startswith(excl_prefix)):
         continue
     if raw not in seen:
         seen.add(raw)
@@ -148,38 +180,44 @@ with open(dst, "wb") as f:
         f.write(item + b"\0")
 EOF
         if [[ -s "${uniq_list}" ]]; then
-            GIT_INDEX_FILE="${tmp_index}" git -C "${repo_dir}" add -A --pathspec-from-file="${uniq_list}" --pathspec-file-nul
+            GIT_INDEX_FILE="${tmp_index}" \
+                GIT_OBJECT_DIRECTORY="${tmp_obj_dir}" \
+                GIT_ALTERNATE_OBJECT_DIRECTORIES="${git_dir}/objects" \
+                git -C "${repo_dir}" add -A --pathspec-from-file="${uniq_list}" --pathspec-file-nul
         fi
     fi
 
     if [[ -n "${exclude_submodule}" ]]; then
-        GIT_INDEX_FILE="${tmp_index}" git -C "${repo_dir}" diff --cached --binary HEAD -- ":!${exclude_submodule}" > "${raw_patch}"
+        GIT_INDEX_FILE="${tmp_index}" \
+            GIT_OBJECT_DIRECTORY="${tmp_obj_dir}" \
+            GIT_ALTERNATE_OBJECT_DIRECTORIES="${git_dir}/objects" \
+            git -C "${repo_dir}" diff --cached --binary HEAD -- ":!${exclude_submodule}" > "${staged_patch}"
     else
-        GIT_INDEX_FILE="${tmp_index}" git -C "${repo_dir}" diff --cached --binary HEAD > "${raw_patch}"
+        GIT_INDEX_FILE="${tmp_index}" \
+            GIT_OBJECT_DIRECTORY="${tmp_obj_dir}" \
+            GIT_ALTERNATE_OBJECT_DIRECTORIES="${git_dir}/objects" \
+            git -C "${repo_dir}" diff --cached --binary HEAD > "${staged_patch}"
     fi
 
-    if grep -q '^Subproject commit ' "${raw_patch}"; then
+    if grep -q '^Subproject commit ' "${staged_patch}"; then
         echo "error: ${name} patch contains forbidden Subproject commit entry" >&2
         exit 1
     fi
 
-    if [[ ! -s "${raw_patch}" ]]; then
+    if [[ ! -s "${staged_patch}" ]]; then
         echo "error: ${name} patch is empty" >&2
         exit 1
     fi
-
-    cp "${raw_patch}" "${out_patch}"
-    echo "exported: ${out_patch} ($(wc -c < "${out_patch}") bytes)"
 
     if [[ "${VERIFY}" -eq 1 ]]; then
         local check_dir="${TMP_DIR}/verify-${name}"
         mkdir -p "${check_dir}"
         local changed_paths="${TMP_DIR}/${name}.changed"
-        git -C "${repo_dir}" apply --numstat -z "${out_patch}" | python3 -c '
+        git -C "${repo_dir}" apply --numstat -z "${staged_patch}" | python3 -c '
 import sys
+
 data = sys.stdin.buffer.read()
 out = []
-i = 0
 parts = data.split(b"\0")
 idx = 0
 while idx < len(parts):
@@ -201,7 +239,9 @@ sys.stdout.buffer.write(b"\0".join(out) + (b"\0" if out else b""))
 
         local base_paths="${TMP_DIR}/${name}.basepaths"
         python3 - "${repo_dir}" "${changed_paths}" "${base_paths}" <<'EOF'
-import os, subprocess, sys
+import subprocess
+import sys
+
 repo, src, dst = sys.argv[1], sys.argv[2], sys.argv[3]
 r = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", "-z", "HEAD"], capture_output=True, check=True)
 tracked = set(x for x in r.stdout.split(b"\0") if x)
@@ -216,11 +256,13 @@ EOF
             xargs -0 git -C "${repo_dir}" archive HEAD -- < "${base_paths}" | tar -x -C "${check_dir}"
         fi
 
-        git -C "${check_dir}" apply --check "${out_patch}"
-        git -C "${check_dir}" apply "${out_patch}"
+        git -C "${check_dir}" apply --check "${staged_patch}"
+        git -C "${check_dir}" apply "${staged_patch}"
 
         python3 - "${repo_dir}" "${check_dir}" "${changed_paths}" <<'EOF'
-import os, sys
+import os
+import sys
+
 repo, check_dir, changed_file = sys.argv[1], sys.argv[2], sys.argv[3]
 paths = [x.decode("utf-8") for x in open(changed_file, "rb").read().split(b"\0") if x]
 for rel in paths:
@@ -232,7 +274,16 @@ for rel in paths:
         sys.stderr.write(f"error: existence mismatch for {rel}: repo={src_exists} patch={dst_exists}\n")
         sys.exit(1)
     if src_exists:
-        if open(src, "rb").read() != open(dst, "rb").read():
+        src_is_link = os.path.islink(src)
+        dst_is_link = os.path.islink(dst)
+        if src_is_link != dst_is_link:
+            sys.stderr.write(f"error: file type mismatch for {rel}\n")
+            sys.exit(1)
+        if src_is_link:
+            if os.readlink(src) != os.readlink(dst):
+                sys.stderr.write(f"error: symlink mismatch for {rel}\n")
+                sys.exit(1)
+        elif open(src, "rb").read() != open(dst, "rb").read():
             sys.stderr.write(f"error: content mismatch for {rel}\n")
             sys.exit(1)
 print(f"verified: {len(paths)} file(s) match byte-for-byte")
@@ -240,6 +291,35 @@ EOF
     fi
 }
 
-export_repo_patch "rust" "${RUST_DIR}" "${PATCH_DIR}/rust.patch" "library/backtrace"
-export_repo_patch "backtrace" "${BT_DIR}" "${PATCH_DIR}/backtrace.patch" ""
+STAGED_RUST_PATCH="${TMP_DIR}/rust.patch"
+STAGED_BT_PATCH="${TMP_DIR}/backtrace.patch"
+
+stage_and_verify_patch "rust" "${RUST_DIR}" "${STAGED_RUST_PATCH}" "library/backtrace"
+stage_and_verify_patch "backtrace" "${BT_DIR}" "${STAGED_BT_PATCH}" ""
+
+RUST_COMMIT_TMP="${PATCH_DIR}/.rust.patch.tmp.$$"
+BT_COMMIT_TMP="${PATCH_DIR}/.backtrace.patch.tmp.$$"
+COMMIT_TMPS+=("${RUST_COMMIT_TMP}" "${BT_COMMIT_TMP}")
+cp "${STAGED_RUST_PATCH}" "${RUST_COMMIT_TMP}"
+cp "${STAGED_BT_PATCH}" "${BT_COMMIT_TMP}"
+
+REVS_COMMIT_TMP=""
+if [[ "${UPDATE_REVS}" -eq 1 ]]; then
+    REVS_COMMIT_TMP="${PATCH_DIR}/.BASE_REVS.txt.tmp.$$"
+    COMMIT_TMPS+=("${REVS_COMMIT_TMP}")
+    cp "${STAGED_BASE_REVS}" "${REVS_COMMIT_TMP}"
+fi
+
+mv -f "${RUST_COMMIT_TMP}" "${PATCH_DIR}/rust.patch"
+mv -f "${BT_COMMIT_TMP}" "${PATCH_DIR}/backtrace.patch"
+if [[ -n "${REVS_COMMIT_TMP}" ]]; then
+    mv -f "${REVS_COMMIT_TMP}" "${BASE_REVS_FILE}"
+fi
+COMMIT_TMPS=()
+
+echo "exported: ${PATCH_DIR}/rust.patch ($(wc -c < "${PATCH_DIR}/rust.patch") bytes)"
+echo "exported: ${PATCH_DIR}/backtrace.patch ($(wc -c < "${PATCH_DIR}/backtrace.patch") bytes)"
+if [[ "${UPDATE_REVS}" -eq 1 ]]; then
+    echo "updated: ${BASE_REVS_FILE}"
+fi
 echo "export patches DONE"
