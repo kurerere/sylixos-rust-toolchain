@@ -15,3 +15,12 @@ if-addrs = { path = "./crates/if-addrs" }
 terminal_size = { path = "./crates/terminal_size" }
 walkdir = { path = "./crates/walkdir" }
 errno = { path = "./crates/errno" }
+rustix = { path = "./crates/rustix" }
+nix_030 = { package = "nix", path = "./crates/nix-0.30" }
+nix_031 = { package = "nix", path = "./crates/nix-0.31" }
+nix_032 = { package = "nix", path = "./crates/nix-0.32" }
+faccess = { path = "./crates/faccess" }
+network-interface = { path = "./crates/network-interface" }
+openssl-probe = { path = "./crates/openssl-probe" }
+rand_08 = { package = "rand", path = "./crates/rand-0.8" }
+argmax = { path = "./crates/argmax" }

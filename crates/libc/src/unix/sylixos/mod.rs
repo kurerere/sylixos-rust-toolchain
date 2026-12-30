@@ -22,6 +22,8 @@ pub type fd_mask = c_ulong;
 pub type fsblkcnt_t = u64;
 pub type fsfilcnt_t = u64;
 pub type id_t = c_long;
+pub type idtype_t = c_uint;
+pub type fsid_t = fsid;
 pub type key_t = i64;
 pub type sa_family_t = u8;
 pub type nfds_t = c_uint;
@@ -204,6 +206,12 @@ s! {
         pub ifa_data: *mut c_void,
     }
 
+    pub struct if_nameindex {
+        pub if_index: c_uint,
+        pub if_name: *mut c_char,
+        pub if_name_buf: [c_char; crate::IF_NAMESIZE],
+    }
+
     pub struct termios {
         pub c_iflag: tcflag_t,
         pub c_oflag: tcflag_t,
@@ -219,6 +227,24 @@ s! {
         pub release: [c_char; 64],
         pub version: [c_char; 128],
         pub machine: [c_char; 64],
+    }
+
+    pub struct fsid {
+        pub val: [i32; 2],
+    }
+
+    pub struct statfs {
+        pub f_type: c_long,
+        pub f_bsize: c_long,
+        pub f_blocks: c_long,
+        pub f_bfree: c_long,
+        pub f_bavail: c_long,
+        pub f_files: c_long,
+        pub f_ffree: c_long,
+        pub f_fsid: fsid_t,
+        pub f_flag: c_long,
+        pub f_namelen: c_long,
+        pub f_spare: [c_long; 7],
     }
 
     pub struct statvfs {
@@ -337,6 +363,16 @@ s! {
         pub ss_flags: c_int,
     }
 
+    pub struct sigevent {
+        pub sigev_signo: c_int,
+        pub sigev_value: crate::sigval,
+        pub sigev_notify: c_int,
+        pub sigev_notify_function: Option<extern "C" fn(crate::sigval)>,
+        pub sigev_notify_attributes: *mut pthread_attr_t,
+        pub sigev_notify_thread_id: pthread_t,
+        pub sigev_pad: [c_ulong; 8],
+    }
+
     pub struct pthread_attr_t {
         pub name: *mut c_char,
         pub stackaddr: *mut c_void,
@@ -415,11 +451,30 @@ unsafe impl Sync for stat {}
 unsafe impl Send for stat64 {}
 unsafe impl Sync for stat64 {}
 
+impl siginfo_t {
+    pub unsafe fn si_addr(&self) -> *mut c_void {
+        self.si_value.sival_ptr
+    }
+
+    pub unsafe fn si_pid(&self) -> crate::pid_t {
+        *(&self._sifields as *const _ as *const crate::pid_t)
+    }
+
+    pub unsafe fn si_uid(&self) -> crate::uid_t {
+        *(&self._sifields as *const _ as *const crate::uid_t).add(1)
+    }
+
+    pub unsafe fn si_status(&self) -> c_int {
+        *(&self._sifields as *const _ as *const c_int).add(2)
+    }
+}
+
 pub const EXIT_SUCCESS: c_int = 0;
 pub const EXIT_FAILURE: c_int = 1;
 
 pub const PATH_MAX: c_int = 512;
 pub const NAME_MAX: c_int = 512;
+pub const PIPE_BUF: usize = 4096;
 pub const FD_SETSIZE: usize = 2048;
 
 pub const EPERM: c_int = 1;
@@ -616,6 +671,17 @@ pub const SIGEV_SIGNAL: c_int = 2;
 pub const SIGEV_THREAD: c_int = 3;
 pub const SIGEV_THREAD_ID: c_int = 4;
 
+pub const CLD_EXITED: c_int = 1;
+pub const CLD_KILLED: c_int = 2;
+pub const CLD_DUMPED: c_int = 3;
+pub const CLD_TRAPPED: c_int = 4;
+pub const CLD_STOPPED: c_int = 5;
+pub const CLD_CONTINUED: c_int = 6;
+
+pub const P_PID: idtype_t = 0;
+pub const P_PGID: idtype_t = 1;
+pub const P_ALL: idtype_t = 2;
+
 pub const WNOHANG: c_int = 1;
 pub const WUNTRACED: c_int = 2;
 pub const WSTOPPED: c_int = WUNTRACED;
@@ -661,6 +727,15 @@ pub const F_DUP2FD_CLOEXEC: c_int = 19;
 pub const F_RDLCK: c_short = 1;
 pub const F_WRLCK: c_short = 2;
 pub const F_UNLCK: c_short = 3;
+
+pub const POSIX_FADV_NORMAL: c_int = 0;
+pub const POSIX_FADV_RANDOM: c_int = 1;
+pub const POSIX_FADV_SEQUENTIAL: c_int = 2;
+pub const POSIX_FADV_WILLNEED: c_int = 3;
+pub const POSIX_FADV_DONTNEED: c_int = 4;
+pub const POSIX_FADV_NOREUSE: c_int = 5;
+
+pub const DT_WHT: u8 = 14;
 
 pub const F_OK: c_int = 0;
 pub const X_OK: c_int = 1;
@@ -762,6 +837,12 @@ pub const SOL_IPV6: c_int = 41;
 pub const SOL_ICMPV6: c_int = 58;
 pub const SOL_RAW: c_int = 255;
 pub const SOL_PACKET: c_int = 263;
+
+pub const IPPROTO_IGMP: c_int = 2;
+pub const IPPROTO_IPIP: c_int = 4;
+pub const IPPROTO_SCTP: c_int = 132;
+pub const IPPROTO_UDPLITE: c_int = 136;
+pub const IPPROTO_RAW: c_int = 255;
 
 pub const SO_DEBUG: c_int = 0x0001;
 pub const SO_ACCEPTCONN: c_int = 0x0002;
@@ -937,6 +1018,7 @@ pub const CLOCK_REALTIME: clockid_t = 0;
 pub const CLOCK_MONOTONIC: clockid_t = 1;
 pub const CLOCK_PROCESS_CPUTIME_ID: clockid_t = 2;
 pub const CLOCK_THREAD_CPUTIME_ID: clockid_t = 3;
+pub const TIMER_ABSTIME: c_int = 1;
 
 pub const RTLD_LAZY: c_int = 0x01;
 pub const RTLD_NOW: c_int = 0x02;
@@ -1035,10 +1117,42 @@ pub const ISTRIP: tcflag_t = 0o000040;
 pub const INLCR: tcflag_t = 0o000100;
 pub const IGNCR: tcflag_t = 0o000200;
 pub const ICRNL: tcflag_t = 0o000400;
+pub const IUCLC: tcflag_t = 0o001000;
 pub const IXON: tcflag_t = 0o002000;
 pub const IXANY: tcflag_t = 0o004000;
 pub const IXOFF: tcflag_t = 0o010000;
+pub const IMAXBEL: tcflag_t = 0o020000;
 pub const OPOST: tcflag_t = 0o000001;
+pub const OLCUC: tcflag_t = 0o000002;
+pub const ONLCR: tcflag_t = 0o000004;
+pub const OCRNL: tcflag_t = 0o000010;
+pub const ONOCR: tcflag_t = 0o000020;
+pub const ONLRET: tcflag_t = 0o000040;
+pub const OFILL: tcflag_t = 0o000100;
+pub const OFDEL: tcflag_t = 0o000200;
+pub const NLDLY: tcflag_t = 0o000400;
+pub const NL0: tcflag_t = 0o000000;
+pub const NL1: tcflag_t = 0o000400;
+pub const CRDLY: tcflag_t = 0o003000;
+pub const CR0: tcflag_t = 0o000000;
+pub const CR1: tcflag_t = 0o001000;
+pub const CR2: tcflag_t = 0o002000;
+pub const CR3: tcflag_t = 0o003000;
+pub const TABDLY: tcflag_t = 0o014000;
+pub const TAB0: tcflag_t = 0o000000;
+pub const TAB1: tcflag_t = 0o004000;
+pub const TAB2: tcflag_t = 0o010000;
+pub const TAB3: tcflag_t = 0o014000;
+pub const XTABS: tcflag_t = 0o014000;
+pub const BSDLY: tcflag_t = 0o020000;
+pub const BS0: tcflag_t = 0o000000;
+pub const BS1: tcflag_t = 0o020000;
+pub const VTDLY: tcflag_t = 0o040000;
+pub const VT0: tcflag_t = 0o000000;
+pub const VT1: tcflag_t = 0o040000;
+pub const FFDLY: tcflag_t = 0o100000;
+pub const FF0: tcflag_t = 0o000000;
+pub const FF1: tcflag_t = 0o100000;
 pub const CLOCAL: tcflag_t = 0x1;
 pub const CREAD: tcflag_t = 0x2;
 pub const CS5: tcflag_t = 0x0;
@@ -1053,13 +1167,18 @@ pub const PARODD: tcflag_t = 0x80;
 pub const CRTSCTS: tcflag_t = 0x20000000;
 pub const ISIG: tcflag_t = 0o000001;
 pub const ICANON: tcflag_t = 0o000002;
+pub const XCASE: tcflag_t = 0o000004;
 pub const ECHO: tcflag_t = 0o000010;
 pub const ECHOE: tcflag_t = 0o000020;
 pub const ECHOK: tcflag_t = 0o000040;
 pub const ECHONL: tcflag_t = 0o000100;
+pub const NOFLSH: tcflag_t = 0o000200;
+pub const TOSTOP: tcflag_t = 0o000400;
 pub const ECHOCTL: tcflag_t = 0o001000;
 pub const ECHOPRT: tcflag_t = 0o002000;
 pub const ECHOKE: tcflag_t = 0o004000;
+pub const FLUSHO: tcflag_t = 0o010000;
+pub const PENDIN: tcflag_t = 0o040000;
 pub const IEXTEN: tcflag_t = 0o100000;
 pub const TCSANOW: c_int = 0;
 pub const TCSADRAIN: c_int = 1;
@@ -1109,26 +1228,125 @@ pub const _SC_CHILD_MAX: c_int = 2;
 pub const _SC_CLK_TCK: c_int = 3;
 pub const _SC_NGROUPS_MAX: c_int = 4;
 pub const _SC_OPEN_MAX: c_int = 5;
+pub const _SC_JOB_CONTROL: c_int = 6;
+pub const _SC_SAVED_IDS: c_int = 7;
+pub const _SC_VERSION: c_int = 8;
+pub const _SC_BC_BASE_MAX: c_int = 9;
+pub const _SC_BC_DIM_MAX: c_int = 10;
+pub const _SC_BC_SCALE_MAX: c_int = 11;
+pub const _SC_BC_STRING_MAX: c_int = 12;
+pub const _SC_COLL_WEIGHTS_MAX: c_int = 13;
+pub const _SC_EXPR_NEST_MAX: c_int = 14;
+pub const _SC_LINE_MAX: c_int = 15;
+pub const _SC_RE_DUP_MAX: c_int = 16;
+pub const _SC_2_VERSION: c_int = 17;
+pub const _SC_2_C_BIND: c_int = 18;
+pub const _SC_2_C_DEV: c_int = 19;
+pub const _SC_2_CHAR_TERM: c_int = 20;
+pub const _SC_2_FORT_DEV: c_int = 21;
+pub const _SC_2_FORT_RUN: c_int = 22;
+pub const _SC_2_LOCALEDEF: c_int = 23;
+pub const _SC_2_SW_DEV: c_int = 24;
+pub const _SC_2_UPE: c_int = 25;
+pub const _SC_STREAM_MAX: c_int = 26;
+pub const _SC_TZNAME_MAX: c_int = 27;
+pub const _SC_ASYNCHRONOUS_IO: c_int = 28;
+pub const _SC_MAPPED_FILES: c_int = 29;
+pub const _SC_MEMLOCK: c_int = 30;
+pub const _SC_MEMLOCK_RANGE: c_int = 31;
+pub const _SC_MEMORY_PROTECTION: c_int = 32;
+pub const _SC_MESSAGE_PASSING: c_int = 33;
+pub const _SC_PRIORITIZED_IO: c_int = 34;
+pub const _SC_PRIORITY_SCHEDULING: c_int = 35;
+pub const _SC_REALTIME_SIGNALS: c_int = 36;
+pub const _SC_SEMAPHORES: c_int = 37;
+pub const _SC_FSYNC: c_int = 38;
+pub const _SC_SHARED_MEMORY_OBJECTS: c_int = 39;
+pub const _SC_SYNCHRONIZED_IO: c_int = 40;
+pub const _SC_TIMERS: c_int = 41;
+pub const _SC_AIO_LISTIO_MAX: c_int = 42;
+pub const _SC_AIO_MAX: c_int = 43;
+pub const _SC_AIO_PRIO_DELTA_MAX: c_int = 44;
+pub const _SC_DELAYTIMER_MAX: c_int = 45;
+pub const _SC_MQ_OPEN_MAX: c_int = 46;
 pub const _SC_PAGESIZE: c_int = 47;
 pub const _SC_PAGE_SIZE: c_int = _SC_PAGESIZE;
+pub const _SC_RTSIG_MAX: c_int = 48;
+pub const _SC_SEM_NSEMS_MAX: c_int = 49;
+pub const _SC_SEM_VALUE_MAX: c_int = 50;
+pub const _SC_SIGQUEUE_MAX: c_int = 51;
+pub const _SC_TIMER_MAX: c_int = 52;
 pub const _SC_IOV_MAX: c_int = 56;
 pub const _SC_NPROCESSORS_CONF: c_int = 57;
 pub const _SC_NPROCESSORS_ONLN: c_int = 58;
+pub const _SC_2_PBS: c_int = 59;
+pub const _SC_2_PBS_ACCOUNTING: c_int = 60;
+pub const _SC_2_PBS_CHECKPOINT: c_int = 61;
+pub const _SC_2_PBS_LOCATE: c_int = 62;
+pub const _SC_2_PBS_MESSAGE: c_int = 63;
+pub const _SC_2_PBS_TRACK: c_int = 64;
+pub const _SC_ADVISORY_INFO: c_int = 65;
+pub const _SC_BARRIERS: c_int = 66;
+pub const _SC_CLOCK_SELECTION: c_int = 67;
+pub const _SC_CPUTIME: c_int = 68;
+pub const _SC_FILE_LOCKING: c_int = 69;
 pub const _SC_GETGR_R_SIZE_MAX: c_int = 70;
 pub const _SC_GETPW_R_SIZE_MAX: c_int = 71;
 pub const _SC_HOST_NAME_MAX: c_int = 72;
 pub const _SC_LOGIN_NAME_MAX: c_int = 73;
 pub const _SC_MONOTONIC_CLOCK: c_int = 74;
+pub const _SC_MQ_PRIO_MAX: c_int = 75;
+pub const _SC_READER_WRITER_LOCKS: c_int = 76;
+pub const _SC_REGEXP: c_int = 77;
+pub const _SC_SHELL: c_int = 78;
 pub const _SC_SPAWN: c_int = 79;
+pub const _SC_SPIN_LOCKS: c_int = 80;
+pub const _SC_SPORADIC_SERVER: c_int = 81;
+pub const _SC_THREAD_ATTR_STACKADDR: c_int = 82;
+pub const _SC_THREAD_ATTR_STACKSIZE: c_int = 83;
+pub const _SC_THREAD_CPUTIME: c_int = 84;
 pub const _SC_THREAD_DESTRUCTOR_ITERATIONS: c_int = 85;
 pub const _SC_THREAD_KEYS_MAX: c_int = 86;
+pub const _SC_THREAD_PRIO_INHERIT: c_int = 87;
+pub const _SC_THREAD_PRIO_PROTECT: c_int = 88;
+pub const _SC_THREAD_PRIORITY_SCHEDULING: c_int = 89;
+pub const _SC_THREAD_PROCESS_SHARED: c_int = 90;
+pub const _SC_THREAD_SAFE_FUNCTIONS: c_int = 91;
+pub const _SC_THREAD_SPORADIC_SERVER: c_int = 92;
 pub const _SC_THREAD_STACK_MIN: c_int = 93;
+pub const _SC_THREAD_THREADS_MAX: c_int = 94;
+pub const _SC_TIMEOUTS: c_int = 95;
 pub const _SC_THREADS: c_int = 96;
+pub const _SC_TRACE: c_int = 97;
+pub const _SC_TRACE_EVENT_FILTER: c_int = 98;
+pub const _SC_TRACE_INHERIT: c_int = 99;
+pub const _SC_TRACE_LOG: c_int = 100;
 pub const _SC_TTY_NAME_MAX: c_int = 101;
+pub const _SC_TYPED_MEMORY_OBJECTS: c_int = 102;
+pub const _SC_V6_ILP32_OFF32: c_int = 103;
+pub const _SC_V6_ILP32_OFFBIG: c_int = 104;
+pub const _SC_V6_LP64_OFF64: c_int = 105;
+pub const _SC_V6_LPBIG_OFFBIG: c_int = 106;
 pub const _SC_ATEXIT_MAX: c_int = 107;
+pub const _SC_XOPEN_CRYPT: c_int = 108;
+pub const _SC_XOPEN_ENH_I18N: c_int = 109;
+pub const _SC_XOPEN_LEGACY: c_int = 110;
+pub const _SC_XOPEN_REALTIME: c_int = 111;
+pub const _SC_XOPEN_REALTIME_THREADS: c_int = 112;
+pub const _SC_XOPEN_SHM: c_int = 113;
+pub const _SC_XOPEN_STREAMS: c_int = 114;
+pub const _SC_XOPEN_UNIX: c_int = 115;
+pub const _SC_XOPEN_VERSION: c_int = 116;
+pub const _SC_XOPEN_XCU_VERSION: c_int = 117;
+pub const _SC_IPV6: c_int = 118;
+pub const _SC_RAW_SOCKETS: c_int = 119;
 pub const _SC_SYMLOOP_MAX: c_int = 120;
 pub const _SC_PHYS_PAGES: c_int = 500;
 pub const _SC_AVPHYS_PAGES: c_int = 501;
+pub const _SC_KERNS_PAGES: c_int = 502;
+pub const _SC_AVKERNS_PAGES: c_int = 503;
+pub const _SC_HETRCC_CONF: c_int = 504;
+pub const _SC_HETRCC_ONLN: c_int = 505;
 
 pub const _PC_LINK_MAX: c_int = 1;
 pub const _PC_MAX_CANON: c_int = 2;
@@ -1287,7 +1505,33 @@ extern "C" {
     pub static mut environ: *mut *mut c_char;
 
     pub fn __errno() -> *mut c_int;
+    pub fn sync();
     pub fn fdatasync(fd: c_int) -> c_int;
+    pub fn statfs(path: *const c_char, buf: *mut statfs) -> c_int;
+    pub fn fstatfs(fd: c_int, buf: *mut statfs) -> c_int;
+    pub fn seekdir(dirp: *mut crate::DIR, loc: c_long);
+    pub fn telldir(dirp: *mut crate::DIR) -> c_long;
+    pub fn posix_fadvise(fd: c_int, offset: off_t, len: off_t, advise: c_int) -> c_int;
+    pub fn posix_fallocate(fd: c_int, offset: off_t, len: off_t) -> c_int;
+    pub fn waitid(
+        idtype: idtype_t,
+        id: id_t,
+        infop: *mut siginfo_t,
+        options: c_int,
+    ) -> c_int;
+    pub fn wait3(
+        status: *mut c_int,
+        options: c_int,
+        rusage: *mut crate::rusage,
+    ) -> crate::pid_t;
+    pub fn wait4(
+        pid: crate::pid_t,
+        status: *mut c_int,
+        options: c_int,
+        rusage: *mut crate::rusage,
+    ) -> crate::pid_t;
+    pub fn sethostname(name: *const c_char, len: size_t) -> c_int;
+    pub fn setgroups(ngroups: c_int, ptr: *const crate::gid_t) -> c_int;
 
     pub fn API_VutexPend(piVar: *mut c_int, iDesired: c_int, ulTimeout: c_ulong) -> c_int;
     pub fn API_VutexPost(piVar: *mut c_int, iValue: c_int) -> c_int;
@@ -1417,6 +1661,17 @@ extern "C" {
     pub fn sendmsg(sockfd: c_int, msg: *const msghdr, flags: c_int) -> ssize_t;
     pub fn getifaddrs(ifap: *mut *mut ifaddrs) -> c_int;
     pub fn freeifaddrs(ifa: *mut ifaddrs);
+    pub fn getnameinfo(
+        sa: *const sockaddr,
+        salen: socklen_t,
+        host: *mut c_char,
+        hostlen: socklen_t,
+        serv: *mut c_char,
+        servlen: socklen_t,
+        flags: c_int,
+    ) -> c_int;
+    pub fn if_nameindex() -> *mut if_nameindex;
+    pub fn if_freenameindex(ptr: *mut if_nameindex);
 
     pub fn pipe2(fds: *mut c_int, flags: c_int) -> c_int;
     pub fn ioctl(fd: c_int, request: c_uint, ...) -> c_int;
@@ -1454,13 +1709,25 @@ extern "C" {
     ) -> *mut c_void;
     pub fn msync(addr: *mut c_void, len: size_t, flags: c_int) -> c_int;
     pub fn posix_madvise(addr: *mut c_void, len: size_t, advice: c_int) -> c_int;
+    pub fn shm_open(name: *const c_char, oflag: c_int, mode: mode_t) -> c_int;
+    pub fn shm_unlink(name: *const c_char) -> c_int;
+    pub fn makedev(major: c_uint, minor: c_uint) -> dev_t;
+    pub fn major(dev: dev_t) -> c_uint;
+    pub fn minor(dev: dev_t) -> c_uint;
 
     pub fn uname(buf: *mut utsname) -> c_int;
     pub fn getpagesize() -> c_int;
     pub fn mprotect(addr: *mut c_void, len: size_t, prot: c_int) -> c_int;
     pub fn gettimeofday(tp: *mut crate::timeval, tz: *mut c_void) -> c_int;
     pub fn clock_gettime(clockid: clockid_t, tp: *mut crate::timespec) -> c_int;
+    pub fn clock_settime(clockid: clockid_t, tp: *const crate::timespec) -> c_int;
     pub fn clock_getres(clockid: clockid_t, res: *mut crate::timespec) -> c_int;
+    pub fn clock_nanosleep(
+        clock_id: clockid_t,
+        flags: c_int,
+        rqtp: *const crate::timespec,
+        rmtp: *mut crate::timespec,
+    ) -> c_int;
     pub fn getrlimit(resource: c_int, rlim: *mut crate::rlimit) -> c_int;
     pub fn setrlimit(resource: c_int, rlim: *const crate::rlimit) -> c_int;
     pub fn getpriority(which: c_int, who: id_t) -> c_int;
@@ -1497,6 +1764,13 @@ extern "C" {
     ) -> c_int;
 
     pub fn sigwait(set: *const sigset_t, sig: *mut c_int) -> c_int;
+    pub fn sigsuspend(mask: *const sigset_t) -> c_int;
+    pub fn sigwaitinfo(set: *const sigset_t, info: *mut siginfo_t) -> c_int;
+    pub fn sigtimedwait(
+        set: *const sigset_t,
+        info: *mut siginfo_t,
+        timeout: *const crate::timespec,
+    ) -> c_int;
     pub fn sigaltstack(ss: *const stack_t, oss: *mut stack_t) -> c_int;
 
     pub fn pthread_create(
