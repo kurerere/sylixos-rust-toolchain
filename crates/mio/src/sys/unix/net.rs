@@ -36,26 +36,7 @@ pub(crate) fn new_socket(domain: libc::c_int, socket_type: libc::c_int) -> io::R
     #[cfg(any(target_os = "nto", target_os = "qnx"))]
     let socket_type = socket_type | libc::SOCK_CLOEXEC;
 
-    #[cfg(target_os = "sylixos")]
-    let socket = match syscall!(socket(domain, socket_type, 0)) {
-        Ok(fd) => fd,
-        Err(err) if err.raw_os_error() == Some(libc::EINVAL) => {
-            syscall!(socket(
-                domain,
-                socket_type & !(libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC),
-                0,
-            ))?
-        }
-        Err(err) => return Err(err),
-    };
-    #[cfg(not(target_os = "sylixos"))]
     let socket = syscall!(socket(domain, socket_type, 0))?;
-
-    #[cfg(target_os = "sylixos")]
-    if let Err(err) = crate::sys::unix::ensure_nonblock_cloexec(socket) {
-        let _ = syscall!(close(socket));
-        return Err(err);
-    }
 
     // Mimic `libstd` and set `SO_NOSIGPIPE` on apple systems.
     #[cfg(any(

@@ -31,16 +31,6 @@ pub(crate) fn new_raw() -> io::Result<[RawFd; 2]> {
         if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) != 0 {
             return Err(io::Error::last_os_error());
         }
-        #[cfg(target_os = "sylixos")]
-        {
-            if let Err(err) = crate::sys::unix::ensure_nonblock_cloexec(fds[0])
-                .and_then(|()| crate::sys::unix::ensure_nonblock_cloexec(fds[1]))
-            {
-                let _ = libc::close(fds[0]);
-                let _ = libc::close(fds[1]);
-                return Err(err);
-            }
-        }
     }
 
     #[cfg(any(

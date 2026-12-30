@@ -75,6 +75,7 @@ pub(crate) fn accept(listener: &net::TcpListener) -> io::Result<(net::TcpStream,
         target_os = "solaris",
         target_os = "cygwin",
         target_os = "nuttx",
+        target_os = "sylixos",
     ))]
     let stream = {
         syscall!(accept4(
@@ -142,34 +143,6 @@ pub(crate) fn accept(listener: &net::TcpListener) -> io::Result<(net::TcpStream,
             Ok(s)
         })
     }?;
-
-    #[cfg(target_os = "sylixos")]
-    let stream = {
-        let fd = match syscall!(accept4(
-            listener.as_raw_fd(),
-            addr.as_mut_ptr() as *mut _,
-            &mut length,
-            libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
-        )) {
-            Ok(fd) => fd,
-            Err(err)
-                if matches!(
-                    err.raw_os_error(),
-                    Some(libc::ENOSYS) | Some(libc::EINVAL)
-                ) =>
-            {
-                syscall!(accept(
-                    listener.as_raw_fd(),
-                    addr.as_mut_ptr() as *mut _,
-                    &mut length
-                ))?
-            }
-            Err(err) => return Err(err),
-        };
-        let stream = unsafe { net::TcpStream::from_raw_fd(fd) };
-        crate::sys::unix::ensure_nonblock_cloexec(stream.as_raw_fd())?;
-        stream
-    };
 
     // This is safe because `accept` calls above ensures the address
     // initialised.

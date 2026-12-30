@@ -120,65 +120,43 @@ where
     let flags = flags | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC;
 
     let mut fds = [-1; 2];
-    #[cfg(target_os = "sylixos")]
-    {
-        match syscall!(socketpair(libc::AF_UNIX, flags, 0, fds.as_mut_ptr())) {
-            Ok(_) => {}
-            Err(err) if err.raw_os_error() == Some(libc::EINVAL) => {
-                syscall!(socketpair(
-                    libc::AF_UNIX,
-                    flags & !(libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC),
-                    0,
-                    fds.as_mut_ptr(),
-                ))?;
-            }
-            Err(err) => return Err(err),
-        }
-        let pair = unsafe { (T::from_raw_fd(fds[0]), T::from_raw_fd(fds[1])) };
-        crate::sys::unix::ensure_nonblock_cloexec(fds[0])?;
-        crate::sys::unix::ensure_nonblock_cloexec(fds[1])?;
-        return Ok(pair);
-    }
-    #[cfg(not(target_os = "sylixos"))]
-    {
-        syscall!(socketpair(libc::AF_UNIX, flags, 0, fds.as_mut_ptr()))?;
-        let pair = unsafe { (T::from_raw_fd(fds[0]), T::from_raw_fd(fds[1])) };
+    syscall!(socketpair(libc::AF_UNIX, flags, 0, fds.as_mut_ptr()))?;
+    let pair = unsafe { (T::from_raw_fd(fds[0]), T::from_raw_fd(fds[1])) };
 
-        #[cfg(any(
-            target_os = "aix",
-            target_os = "haiku",
-            target_os = "ios",
-            target_os = "macos",
-            target_os = "nto",
-            target_os = "qnx",
-            target_os = "tvos",
-            target_os = "visionos",
-            target_os = "watchos",
+    #[cfg(any(
+        target_os = "aix",
+        target_os = "haiku",
+        target_os = "ios",
+        target_os = "macos",
+        target_os = "nto",
+        target_os = "qnx",
+        target_os = "tvos",
+        target_os = "visionos",
+        target_os = "watchos",
+        target_os = "espidf",
+        target_os = "vita",
+        target_os = "horizon"
+    ))]
+    {
+        syscall!(fcntl(fds[0], libc::F_SETFL, libc::O_NONBLOCK))?;
+        #[cfg(not(any(
             target_os = "espidf",
             target_os = "vita",
-            target_os = "horizon"
-        ))]
-        {
-            syscall!(fcntl(fds[0], libc::F_SETFL, libc::O_NONBLOCK))?;
-            #[cfg(not(any(
-                target_os = "espidf",
-                target_os = "vita",
-                target_os = "nto",
-                target_os = "qnx"
-            )))]
-            syscall!(fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC))?;
-            syscall!(fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK))?;
-            #[cfg(not(any(
-                target_os = "espidf",
-                target_os = "vita",
-                target_os = "nto",
-                target_os = "qnx"
-            )))]
-            syscall!(fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC))?;
-        }
-
-        Ok(pair)
+            target_os = "nto",
+            target_os = "qnx"
+        )))]
+        syscall!(fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC))?;
+        syscall!(fcntl(fds[1], libc::F_SETFL, libc::O_NONBLOCK))?;
+        #[cfg(not(any(
+            target_os = "espidf",
+            target_os = "vita",
+            target_os = "nto",
+            target_os = "qnx"
+        )))]
+        syscall!(fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC))?;
     }
+
+    Ok(pair)
 }
 
 #[cfg(test)]

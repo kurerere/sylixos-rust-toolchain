@@ -1528,32 +1528,6 @@ pub fn pipe2(flags: OFlag) -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd
     Errno::result(res)?;
 
     let [read, write] = unsafe { fds.assume_init() };
-    #[cfg(target_os = "sylixos")]
-    {
-        let want_nonblock = flags.contains(OFlag::O_NONBLOCK);
-        let want_cloexec = flags.contains(OFlag::O_CLOEXEC);
-        if want_nonblock || want_cloexec {
-            use std::os::fd::AsRawFd;
-            for fd in [read.as_raw_fd(), write.as_raw_fd()] {
-                if want_nonblock {
-                    let cur = Errno::result(unsafe { libc::fcntl(fd, libc::F_GETFL) })?;
-                    if (cur & libc::O_NONBLOCK) == 0 {
-                        Errno::result(unsafe {
-                            libc::fcntl(fd, libc::F_SETFL, cur | libc::O_NONBLOCK)
-                        })?;
-                    }
-                }
-                if want_cloexec {
-                    let cur = Errno::result(unsafe { libc::fcntl(fd, libc::F_GETFD) })?;
-                    if (cur & libc::FD_CLOEXEC) == 0 {
-                        Errno::result(unsafe {
-                            libc::fcntl(fd, libc::F_SETFD, cur | libc::FD_CLOEXEC)
-                        })?;
-                    }
-                }
-            }
-        }
-    }
     Ok((read, write))
 }
 

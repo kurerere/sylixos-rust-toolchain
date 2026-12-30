@@ -36,11 +36,6 @@ impl Waker {
         #[cfg(target_os = "espidf")]
         let flags = 0;
         let fd = syscall!(eventfd(0, flags))?;
-        #[cfg(target_os = "sylixos")]
-        if let Err(err) = crate::sys::unix::ensure_nonblock_cloexec(fd) {
-            let _ = unsafe { libc::close(fd) };
-            return Err(err);
-        }
         let file = unsafe { File::from_raw_fd(fd) };
         Ok(Waker { fd: file })
     }

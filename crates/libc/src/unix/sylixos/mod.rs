@@ -1376,15 +1376,19 @@ const fn cmsg_align(len: usize) -> usize {
 
 f! {
     pub const safe fn WIFEXITED(status: c_int) -> bool {
-        (status & 0xff00) == 0
+        !WIFSTOPPED(status) && (status & 0xff00) == 0
     }
 
     pub const safe fn WIFSIGNALED(status: c_int) -> bool {
-        (status & 0xff00) != 0
+        !WIFSTOPPED(status) && (status & 0xff00) != 0
     }
 
     pub const safe fn WIFSTOPPED(status: c_int) -> bool {
         (status & 0xff0000) != 0
+    }
+
+    pub const safe fn WIFCONTINUED(_status: c_int) -> bool {
+        false
     }
 
     pub const safe fn WEXITSTATUS(status: c_int) -> c_int {

@@ -62,36 +62,7 @@ pub(crate) fn accept(listener: &net::UnixListener) -> io::Result<(UnixStream, So
 
     let mut socklen = mem::size_of_val(&sockaddr) as libc::socklen_t;
 
-    #[cfg(target_os = "sylixos")]
-    let socket = {
-        let fd = match syscall!(accept4(
-            listener.as_raw_fd(),
-            &mut sockaddr as *mut libc::sockaddr_un as *mut libc::sockaddr,
-            &mut socklen,
-            libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-        )) {
-            Ok(fd) => fd,
-            Err(err)
-                if matches!(
-                    err.raw_os_error(),
-                    Some(libc::ENOSYS) | Some(libc::EINVAL)
-                ) =>
-            {
-                syscall!(accept(
-                    listener.as_raw_fd(),
-                    &mut sockaddr as *mut libc::sockaddr_un as *mut libc::sockaddr,
-                    &mut socklen,
-                ))?
-            }
-            Err(err) => return Err(err),
-        };
-        let s = unsafe { net::UnixStream::from_raw_fd(fd) };
-        crate::sys::unix::ensure_nonblock_cloexec(fd)?;
-        Ok::<_, io::Error>(s)
-    };
-
     #[cfg(not(any(
-        target_os = "sylixos",
         target_os = "aix",
         target_os = "emscripten",
         target_os = "haiku",

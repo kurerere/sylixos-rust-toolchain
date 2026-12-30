@@ -15,19 +15,6 @@ macro_rules! syscall {
 }
 
 cfg_os_poll! {
-    #[cfg(target_os = "sylixos")]
-    pub(crate) fn ensure_nonblock_cloexec(fd: libc::c_int) -> std::io::Result<()> {
-        let fl = syscall!(fcntl(fd, libc::F_GETFL))?;
-        if (fl & libc::O_NONBLOCK) == 0 {
-            syscall!(fcntl(fd, libc::F_SETFL, fl | libc::O_NONBLOCK))?;
-        }
-        let fdf = syscall!(fcntl(fd, libc::F_GETFD))?;
-        if (fdf & libc::FD_CLOEXEC) == 0 {
-            syscall!(fcntl(fd, libc::F_SETFD, fdf | libc::FD_CLOEXEC))?;
-        }
-        Ok(())
-    }
-
     #[cfg_attr(all(
         not(mio_unsupported_force_poll_poll),
         any(

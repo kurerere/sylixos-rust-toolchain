@@ -28,7 +28,6 @@ num_cpus = { path = "../../crates/num_cpus" }
 memmap2 = { path = "../../crates/memmap2" }
 ring = { path = "../../crates/ring" }
 if-addrs = { path = "../../crates/if-addrs" }
-terminal_size = { path = "../../crates/terminal_size" }
 walkdir = { path = "../../crates/walkdir" }
 errno = { path = "../../crates/errno" }
 rustix = { path = "../../crates/rustix" }

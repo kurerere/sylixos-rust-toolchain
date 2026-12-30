@@ -1041,75 +1041,12 @@ pub(crate) fn socket_into_raw(socket: Socket) -> RawSocket {
 }
 
 pub(crate) fn socket(family: c_int, ty: c_int, protocol: c_int) -> io::Result<RawSocket> {
-    #[cfg(target_os = "sylixos")]
-    {
-        let flags = ty & (libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC);
-        let fd = match syscall!(socket(family, ty, protocol)) {
-            Ok(fd) => fd,
-            Err(err) if flags != 0 && err.raw_os_error() == Some(libc::EINVAL) => {
-                syscall!(socket(family, ty & !flags, protocol))?
-            }
-            Err(err) => return Err(err),
-        };
-        if let Err(err) = ensure_sylixos_socket_flags(fd, flags, false) {
-            let _ = unsafe { libc::close(fd) };
-            return Err(err);
-        }
-        Ok(fd)
-    }
-    #[cfg(not(target_os = "sylixos"))]
     syscall!(socket(family, ty, protocol))
-}
-
-#[cfg(target_os = "sylixos")]
-fn ensure_sylixos_socket_flags(
-    fd: RawSocket,
-    flags: c_int,
-    clear_nonblock: bool,
-) -> io::Result<()> {
-    if (flags & libc::SOCK_NONBLOCK) != 0 {
-        let cur = fcntl_get(fd, libc::F_GETFL)?;
-        if (cur & libc::O_NONBLOCK) == 0 {
-            set_nonblocking(fd, true)?;
-        }
-    } else if clear_nonblock {
-        let cur = fcntl_get(fd, libc::F_GETFL)?;
-        if (cur & libc::O_NONBLOCK) != 0 {
-            set_nonblocking(fd, false)?;
-        }
-    }
-    if (flags & libc::SOCK_CLOEXEC) != 0 {
-        let cur = fcntl_get(fd, libc::F_GETFD)?;
-        if (cur & libc::FD_CLOEXEC) == 0 {
-            fcntl_add(fd, libc::F_GETFD, libc::F_SETFD, libc::FD_CLOEXEC)?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(all(feature = "all", unix))]
 pub(crate) fn socketpair(family: c_int, ty: c_int, protocol: c_int) -> io::Result<[RawSocket; 2]> {
     let mut fds = [0, 0];
-    #[cfg(target_os = "sylixos")]
-    {
-        let flags = ty & (libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC);
-        match syscall!(socketpair(family, ty, protocol, fds.as_mut_ptr())) {
-            Ok(_) => {}
-            Err(err) if flags != 0 && err.raw_os_error() == Some(libc::EINVAL) => {
-                syscall!(socketpair(family, ty & !flags, protocol, fds.as_mut_ptr()))?;
-            }
-            Err(err) => return Err(err),
-        }
-        if let Err(err) = ensure_sylixos_socket_flags(fds[0], flags, false)
-            .and_then(|()| ensure_sylixos_socket_flags(fds[1], flags, false))
-        {
-            let _ = unsafe { libc::close(fds[0]) };
-            let _ = unsafe { libc::close(fds[1]) };
-            return Err(err);
-        }
-        Ok(fds)
-    }
-    #[cfg(not(target_os = "sylixos"))]
     syscall!(socketpair(family, ty, protocol, fds.as_mut_ptr())).map(|_| fds)
 }
 
@@ -1169,14 +1106,7 @@ pub(crate) fn listen(fd: RawSocket, backlog: c_int) -> io::Result<()> {
 
 pub(crate) fn accept(fd: RawSocket) -> io::Result<(RawSocket, SockAddr)> {
     // Safety: `accept` initialises the `SockAddr` for us.
-    let (new_fd, addr) =
-        unsafe { SockAddr::try_init(|storage, len| syscall!(accept(fd, storage.cast(), len))) }?;
-    #[cfg(target_os = "sylixos")]
-    if let Err(err) = ensure_sylixos_socket_flags(new_fd, 0, true) {
-        let _ = unsafe { libc::close(new_fd) };
-        return Err(err);
-    }
-    Ok((new_fd, addr))
+    unsafe { SockAddr::try_init(|storage, len| syscall!(accept(fd, storage.cast(), len))) }
 }
 
 pub(crate) fn getsockname(fd: RawSocket) -> io::Result<SockAddr> {
@@ -1704,30 +1634,6 @@ impl crate::Socket {
         target_os = "sylixos",
     ))]
     pub(crate) fn _accept4(&self, flags: c_int) -> io::Result<(crate::Socket, SockAddr)> {
-        #[cfg(target_os = "sylixos")]
-        {
-            let (sock, addr) = unsafe {
-                SockAddr::try_init(|storage, len| {
-                    let res = match syscall!(accept4(self.as_raw(), storage.cast(), len, flags)) {
-                        Ok(fd) => Ok(fd),
-                        Err(err)
-                            if flags != 0
-                                && matches!(
-                                    err.raw_os_error(),
-                                    Some(libc::ENOSYS) | Some(libc::EINVAL)
-                                ) =>
-                        {
-                            syscall!(accept(self.as_raw(), storage.cast(), len))
-                        }
-                        Err(err) => return Err(err),
-                    }?;
-                    Ok(crate::Socket::from_raw(res))
-                })
-            }?;
-            ensure_sylixos_socket_flags(sock.as_raw(), flags, true)?;
-            return Ok((sock, addr));
-        }
-        #[cfg(not(target_os = "sylixos"))]
         unsafe {
             SockAddr::try_init(|storage, len| {
                 syscall!(accept4(self.as_raw(), storage.cast(), len, flags))

@@ -38,12 +38,10 @@ use core::mem::MaybeUninit;
 use core::ptr::null;
 #[cfg(any(bsd, linux_kernel, solarish, target_os = "redox", target_os = "wasi"))]
 use core::ptr::null_mut;
-#[cfg(any(bsd, linux_kernel, solarish, target_os = "redox", target_os = "sylixos"))]
+#[cfg(any(bsd, linux_kernel, solarish, target_os = "redox"))]
 use crate::backend::conv::borrowed_fd;
 #[cfg(any(bsd, linux_kernel, solarish, target_os = "redox"))]
 use crate::fd::BorrowedFd;
-#[cfg(target_os = "sylixos")]
-use crate::fd::AsFd as _;
 #[cfg(any(
     bsd,
     linux_kernel,
@@ -87,32 +85,9 @@ pub(crate) fn eventfd(initval: u32, flags: EventfdFlags) -> io::Result<OwnedFd> 
         ret_owned_fd(eventfd(initval, bitflags_bits!(flags)))
     }
 
-    #[cfg(any(target_os = "illumos", target_os = "espidf"))]
+    #[cfg(any(target_os = "illumos", target_os = "espidf", target_os = "sylixos"))]
     unsafe {
         ret_owned_fd(c::eventfd(initval, bitflags_bits!(flags)))
-    }
-
-    #[cfg(target_os = "sylixos")]
-    unsafe {
-        let owned_fd = ret_owned_fd(c::eventfd(initval, bitflags_bits!(flags)))?;
-        let want_nonblock = flags.contains(EventfdFlags::NONBLOCK);
-        let want_cloexec = flags.contains(EventfdFlags::CLOEXEC);
-        if want_nonblock || want_cloexec {
-            let fd = borrowed_fd(owned_fd.as_fd());
-            if want_nonblock {
-                let cur = ret_c_int(c::fcntl(fd, c::F_GETFL))?;
-                if (cur & c::O_NONBLOCK) == 0 {
-                    ret_c_int(c::fcntl(fd, c::F_SETFL, cur | c::O_NONBLOCK))?;
-                }
-            }
-            if want_cloexec {
-                let cur = ret_c_int(c::fcntl(fd, c::F_GETFD))?;
-                if (cur & c::FD_CLOEXEC) == 0 {
-                    ret_c_int(c::fcntl(fd, c::F_SETFD, cur | c::FD_CLOEXEC))?;
-                }
-            }
-        }
-        Ok(owned_fd)
     }
 }
 
